@@ -211,7 +211,7 @@ function ChartCard({
     /** Up / down arrows; a missing direction is shown disabled. */
     move?: { up?: () => void; down?: () => void };
 }) {
-    const arrowClass = 'flex h-6 w-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30';
+    const arrowClass = 'flex h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30';
     return (
         <section className="card p-5 md:p-6">
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
@@ -219,10 +219,10 @@ function ChartCard({
                 {move && (
                     <div className="-ml-1.5 flex flex-col" role="group" aria-label={`Déplacer « ${title} »`}>
                         <button type="button" className={arrowClass} onClick={move.up} disabled={!move.up} title="Monter ce graphique" aria-label="Monter">
-                            <ChevronUp className="h-4 w-4" aria-hidden />
+                            <ChevronUp className="h-5 w-5 sm:h-4 sm:w-4" aria-hidden />
                         </button>
                         <button type="button" className={arrowClass} onClick={move.down} disabled={!move.down} title="Descendre ce graphique" aria-label="Descendre">
-                            <ChevronDown className="h-4 w-4" aria-hidden />
+                            <ChevronDown className="h-5 w-5 sm:h-4 sm:w-4" aria-hidden />
                         </button>
                     </div>
                 )}
@@ -1041,7 +1041,7 @@ export default function AnalyticsPage() {
                                     Aucune donnée pour cette période.
                                 </p>
                             ) : catDisplay === 'pie' && catColorMode === 'recurrence' ? (
-                                <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
                                     <ResponsiveContainer width={220} height={220}>
                                         <PieChart>
                                             <Pie
@@ -1111,7 +1111,7 @@ export default function AnalyticsPage() {
                                     </div>
                                 </div>
                             ) : catDisplay === 'pie' ? (
-                                <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
                                     <ResponsiveContainer width={220} height={220}>
                                         <PieChart>
                                             <Pie
