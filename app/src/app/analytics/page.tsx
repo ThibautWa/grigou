@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Loader2 } from 'lucide-react';
+import { RefreshCw, Loader2, ChevronUp, ChevronDown } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import CategoryTransactionsModal, { type CategoryTransaction } from '@/components/analytics/CategoryTransactionsModal';
 import { useThemeColors } from '@/components/theme/ThemeProvider';
@@ -181,6 +181,20 @@ function loadPeriod(): { preset: PeriodPreset; forecast: number; from: string; t
     } catch { return null; }
 }
 
+/** Chart order, chosen with the up / down arrows (per browser, like the period). */
+type ChartId = 'revenue' | 'balance' | 'categories' | 'month-vs-average';
+const DEFAULT_CHART_ORDER: ChartId[] = ['revenue', 'balance', 'categories', 'month-vs-average'];
+const ORDER_STORAGE_KEY = 'grigou.analytics.chartOrder';
+function loadChartOrder(): ChartId[] {
+    try {
+        const saved = JSON.parse(window.localStorage.getItem(ORDER_STORAGE_KEY) ?? 'null');
+        if (!Array.isArray(saved)) return DEFAULT_CHART_ORDER;
+        const known = saved.filter((id): id is ChartId => DEFAULT_CHART_ORDER.includes(id));
+        // Charts added later go at the end
+        return [...known, ...DEFAULT_CHART_ORDER].filter((id, i, all) => all.indexOf(id) === i);
+    } catch { return DEFAULT_CHART_ORDER; }
+}
+
 // ─── Reusable UI ─────────────────────────────────────────────────────────────
 
 function ChartCard({
@@ -188,20 +202,36 @@ function ChartCard({
     children,
     controls,
     subtitle,
+    move,
 }: {
     title: string;
     children: React.ReactNode;
     controls?: React.ReactNode;
     subtitle?: string;
+    /** Up / down arrows; a missing direction is shown disabled. */
+    move?: { up?: () => void; down?: () => void };
 }) {
+    const arrowClass = 'flex h-6 w-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30';
     return (
         <section className="card p-5 md:p-6">
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
+                {move && (
+                    <div className="-ml-1.5 flex flex-col" role="group" aria-label={`Déplacer « ${title} »`}>
+                        <button type="button" className={arrowClass} onClick={move.up} disabled={!move.up} title="Monter ce graphique" aria-label="Monter">
+                            <ChevronUp className="h-4 w-4" aria-hidden />
+                        </button>
+                        <button type="button" className={arrowClass} onClick={move.down} disabled={!move.down} title="Descendre ce graphique" aria-label="Descendre">
+                            <ChevronDown className="h-4 w-4" aria-hidden />
+                        </button>
+                    </div>
+                )}
                 <div>
                     <h2 style={{ color: GD.text, fontSize: '0.9375rem', fontWeight: 600, margin: 0 }}>{title}</h2>
                     {subtitle && (
                         <p style={{ color: GD.muted, fontSize: '0.75rem', marginTop: 4 }}>{subtitle}</p>
                     )}
+                </div>
                 </div>
                 {controls && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -421,6 +451,22 @@ export default function AnalyticsPage() {
         return rows.map((c) => ({ ...c, percentage: total > 0 ? Math.round((Number(c.total) / total) * 100) : 0 }));
     }, [data, catTab]);
     const [catDisplay, setCatDisplay] = useState<CatDisplayType>('pie');
+
+    // ── Chart order ──
+    const [chartOrder, setChartOrder] = useState<ChartId[]>(DEFAULT_CHART_ORDER);
+    const [orderLoaded, setOrderLoaded] = useState(false);
+    useEffect(() => { setChartOrder(loadChartOrder()); setOrderLoaded(true); }, []);
+    useEffect(() => {
+        if (!orderLoaded) return;
+        try { window.localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(chartOrder)); } catch { /* storage unavailable */ }
+    }, [orderLoaded, chartOrder]);
+    const movedChart = useRef<ChartId | null>(null);
+    useEffect(() => {
+        // Keep the moved chart in view: it jumps over its neighbour
+        const id = movedChart.current;
+        movedChart.current = null;
+        if (id) document.getElementById(`chart-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, [chartOrder]);
     const [catColorMode, setCatColorMode] = useState<CatColorMode>('category');
     // Recurring vs one-off totals, and per-category rows for the stacked bars
     const recSplit = useMemo(() => {
@@ -540,6 +586,21 @@ export default function AnalyticsPage() {
     useEffect(() => { fetchData(); }, [fetchData]);
 
     const s = data?.summary;
+    // Arrows move a chart past its visible neighbour ("Ce mois-ci" can be hidden)
+    const visibleCharts = chartOrder.filter((id) => id !== 'month-vs-average' || (mva && mva.rows.length > 0));
+    const chartPos = (id: ChartId) => chartOrder.indexOf(id);
+    const moveChart = (id: ChartId) => {
+        const i = visibleCharts.indexOf(id);
+        const swap = (j: number) => () => {
+            const other = visibleCharts[j];
+            movedChart.current = id;
+            setChartOrder((order) => order.map((x) => (x === id ? other : x === other ? id : x)));
+        };
+        return {
+            up: i > 0 ? swap(i - 1) : undefined,
+            down: i >= 0 && i < visibleCharts.length - 1 ? swap(i + 1) : undefined,
+        };
+    };
     const todayYmd = ymd(new Date());
     const historyMonths = data?.period?.historyMonths ?? 0;
     const periodText = periodPreset === 'ytd'
@@ -774,8 +835,12 @@ export default function AnalyticsPage() {
                             />
                         </div>
 
+                        {/* Charts, in the order chosen by the user (CSS order: no remount) */}
+                        <div className="flex flex-col gap-6">
                         {/* ── Revenus vs Dépenses ── */}
+                        <div id="chart-revenue" style={{ order: chartPos('revenue') }} className="scroll-mt-20">
                         <ChartCard
+                            move={moveChart('revenue')}
                             title="Revenus et dépenses"
                             subtitle="Barres opaques = réel · transparentes = prévisions"
                             controls={
@@ -836,9 +901,12 @@ export default function AnalyticsPage() {
                                 )}
                             </ResponsiveContainer>
                         </ChartCard>
+                        </div>
 
                         {/* ── Solde cumulé ── */}
+                        <div id="chart-balance" style={{ order: chartPos('balance') }} className="scroll-mt-20">
                         <ChartCard
+                            move={moveChart('balance')}
                             title="Évolution du solde"
                             subtitle="La ligne marque aujourd'hui ; la zone grisée après elle est une prévision basée sur vos récurrences"
                             controls={
@@ -931,9 +999,12 @@ export default function AnalyticsPage() {
                                 )}
                             </ResponsiveContainer>
                         </ChartCard>
+                        </div>
 
                         {/* ── Catégories ── */}
+                        <div id="chart-categories" style={{ order: chartPos('categories') }} className="scroll-mt-20">
                         <ChartCard
+                            move={moveChart('categories')}
                             title={catTab === 'outcome' ? 'Dépenses par catégorie' : 'Revenus par catégorie'}
                             subtitle={`Part de chaque catégorie ${periodText}, hors ajustements de solde`}
                             controls={
@@ -1157,6 +1228,7 @@ export default function AnalyticsPage() {
                                 </p>
                             )}
                         </ChartCard>
+                        </div>
                         {openCat && data?.period?.fromDate && data.period.toDate && (
                             <CategoryTransactionsModal
                                 title={openCat.title}
@@ -1176,7 +1248,9 @@ export default function AnalyticsPage() {
 
                         {/* ── Ce mois-ci vs moyenne ── */}
                         {mva && mva.rows.length > 0 && (
+                            <div id="chart-month-vs-average" style={{ order: chartPos('month-vs-average') }} className="scroll-mt-20">
                             <ChartCard
+                                move={moveChart('month-vs-average')}
                                 title="Ce mois-ci par rapport à votre moyenne"
                                 subtitle={mva.pastMonths > 0
                                     ? `Dépenses du mois en cours (à ce jour + récurrences encore prévues) comparées à la moyenne des ${mva.pastMonths} mois précédents`
@@ -1227,7 +1301,9 @@ export default function AnalyticsPage() {
                                     </BarChart>
                                 </ResponsiveContainer>
                             </ChartCard>
+                            </div>
                         )}
+                        </div>
                     </>
                 )}
             </main>
