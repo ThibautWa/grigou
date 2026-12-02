@@ -13,9 +13,17 @@ import {
 /** Longest period served at once (10 years, ~3 650 daily points). */
 const MAX_MONTHS = 120;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 function parseMonth(ym: string): Date {
     const [y, m] = ym.split('-').map(Number);
     return new Date(y, m - 1, 1);
+}
+/** 'yyyy-MM-dd' (local midnight) or null when the day does not exist (e.g. 2026-02-30). */
+function parseDay(s: string): Date | null {
+    if (!DAY_RE.test(s)) return null;
+    const [y, m, d] = s.split('-').map(Number);
+    const date = new Date(y, m - 1, d);
+    return date.getMonth() === m - 1 ? date : null;
 }
 
 // ─── Prediction helpers ───────────────────────────────────────────────────────
@@ -110,10 +118,9 @@ function buildMonthlyBuckets(historyStart: Date, totalMonths: number, now: Date)
     return buckets;
 }
 
-function buildDailyBuckets(historyStart: Date, totalMonths: number, now: Date): Bucket[] {
+function buildDailyBuckets(periodStart: Date, rangeEnd: Date, now: Date): Bucket[] {
     const buckets: Bucket[] = [];
-    const rangeEnd = endOfMonth(addMonths(historyStart, totalMonths - 1));
-    let day = startOfDay(historyStart);
+    let day = startOfDay(periodStart);
     const futureThreshold = startOfDay(now);
 
     while (day <= rangeEnd) {
@@ -189,8 +196,8 @@ export async function GET(request: NextRequest) {
 
         const { searchParams } = request.nextUrl;
         const walletId = searchParams.get('walletId');
-        const fromParam = searchParams.get('from');   // 'yyyy-MM' or 'all'
-        const toParam = searchParams.get('to');       // 'yyyy-MM'
+        const fromParam = searchParams.get('from');   // 'yyyy-MM', 'yyyy-MM-dd' or 'all'
+        const toParam = searchParams.get('to');       // 'yyyy-MM' or 'yyyy-MM-dd'
         const monthsBack = Math.min(Math.max(parseInt(searchParams.get('months') || '12') || 12, 1), MAX_MONTHS);
 
         if (!walletId) {
@@ -204,33 +211,43 @@ export async function GET(request: NextRequest) {
 
         const now = new Date();
 
-        // ── 0. Period: [from, to] in whole months. Defaults to the last `months`
-        // months + 3 months of forecast. `from=all` starts at the first transaction.
-        let historyStart = startOfMonth(subMonths(now, monthsBack - 1));
+        // ── 0. Period: [from, to], in whole months ('yyyy-MM') or exact days
+        // ('yyyy-MM-dd'). Defaults to the last `months` months + 3 months of
+        // forecast. `from=all` starts at the first transaction.
+        // `periodStart` is the first day counted; `historyStart` is the start of its
+        // month (monthly buckets are whole calendar months, the first and last ones
+        // only count the days inside the period).
+        let periodStart = startOfMonth(subMonths(now, monthsBack - 1));
         if (fromParam === 'all') {
             const first = await pool.query(
                 `SELECT MIN(date)::text AS d FROM transactions WHERE wallet_id = $1`,
                 [parseInt(walletId)],
             );
-            if (first.rows[0]?.d) historyStart = startOfMonth(parseLocalDate(first.rows[0].d));
+            if (first.rows[0]?.d) periodStart = startOfMonth(parseLocalDate(first.rows[0].d));
         } else if (fromParam && MONTH_RE.test(fromParam)) {
-            historyStart = parseMonth(fromParam);
+            periodStart = parseMonth(fromParam);
+        } else if (fromParam && parseDay(fromParam)) {
+            periodStart = parseDay(fromParam)!;
         }
         let rangeEnd = toParam && MONTH_RE.test(toParam)
             ? endOfMonth(parseMonth(toParam))
-            : endOfMonth(addMonths(now, 3));
-        if (rangeEnd < historyStart) rangeEnd = endOfMonth(historyStart);
+            : toParam && parseDay(toParam)
+                ? parseDay(toParam)!
+                : endOfMonth(addMonths(now, 3));
+        if (rangeEnd < periodStart) rangeEnd = endOfMonth(periodStart);
+        let historyStart = startOfMonth(periodStart);
         let totalMonths = differenceInCalendarMonths(rangeEnd, historyStart) + 1;
         if (totalMonths > MAX_MONTHS) {
             // Keep the end, drop the oldest months
             historyStart = startOfMonth(subMonths(rangeEnd, MAX_MONTHS - 1));
+            periodStart = historyStart;
             totalMonths = MAX_MONTHS;
         }
+        const periodStartStr = format(periodStart, 'yyyy-MM-dd');
         // Recurrences are projected up to the end of the period (nothing if it is in the past)
         const forecastEnd = rangeEnd;
 
         // ── 1. Real transactions ──────────────────────────────────────────────────
-        const weeklyFetchStart = historyStart; // daily buckets start exactly at historyStart
         const txResult = await pool.query(
             `SELECT date::text, type, amount::float, category, description, is_recurring
        FROM transactions
@@ -240,14 +257,12 @@ export async function GET(request: NextRequest) {
        ORDER BY date ASC`,
             // On charge jusqu'à la fin du mois courant pour inclure les transactions
             // saisies manuellement avec une date dans le futur proche (même mois)
-            [parseInt(walletId), format(weeklyFetchStart, 'yyyy-MM-dd'), format(rangeEnd, 'yyyy-MM-dd')],
+            [parseInt(walletId), periodStartStr, format(rangeEnd, 'yyyy-MM-dd')],
         );
         const realTxs = txResult.rows as TxEntry[];
-        // Pour les buckets mensuels on filtre à partir de historyStart
-        const realTxsMonthly = realTxs.filter(tx => tx.date >= format(historyStart, 'yyyy-MM-dd'));
 
-        // ── 2. Anchor balance (everything before historyStart) ────────────────────
-        // Inclut initial_balance du wallet + toutes les transactions avant historyStart
+        // ── 2. Anchor balance (everything before periodStart) ─────────────────────
+        // Inclut initial_balance du wallet + toutes les transactions avant periodStart
         const anchorResult = await pool.query(
             `SELECT (
          (SELECT COALESCE(initial_balance, 0) FROM wallets WHERE id = $1)
@@ -256,7 +271,7 @@ export async function GET(request: NextRequest) {
              FROM transactions WHERE wallet_id = $1 AND date < $2
            ), 0)
        )::float AS balance`,
-            [parseInt(walletId), format(historyStart, 'yyyy-MM-dd')],
+            [parseInt(walletId), periodStartStr],
         );
         const anchorBalance: number = parseFloat(anchorResult.rows[0]?.balance ?? '0');
 
@@ -284,21 +299,22 @@ export async function GET(request: NextRequest) {
          AND t.is_recurring = TRUE
          AND t.date <= $2
          AND (t.recurrence_end_date IS NULL OR t.recurrence_end_date >= $3)`,
-            [parseInt(walletId), format(forecastEnd, 'yyyy-MM-dd'), format(historyStart, 'yyyy-MM-dd')],
+            [parseInt(walletId), format(forecastEnd, 'yyyy-MM-dd'), periodStartStr],
         );
 
         // Les prédictions couvrent toutes les occurrences récurrentes strictement
         // postérieures à aujourd'hui. Les occurrences passées/du jour sont déjà des
         // lignes réelles (ancrage) ; les occurrences futures ne sont jamais stockées.
         const predictionStart = startOfDay(addDays(now, 1));
+        const periodPredictionStart = periodStart > predictionStart ? periodStart : predictionStart;
         const allPredictions: TxEntry[] = [];
         for (const tx of recurResult.rows) {
-            allPredictions.push(...generatePredictionsForRange(tx, predictionStart, forecastEnd));
+            allPredictions.push(...generatePredictionsForRange(tx, periodPredictionStart, forecastEnd));
         }
 
         // ── 5. Build monthly buckets ──────────────────────────────────────────────
         const monthlyBuckets = buildMonthlyBuckets(historyStart, totalMonths, now);
-        fillBuckets(monthlyBuckets, realTxsMonthly, allPredictions, anchorBalance);
+        fillBuckets(monthlyBuckets, realTxs, allPredictions, anchorBalance);
 
         const monthly = monthlyBuckets.map(b => ({
             month: b.label,
@@ -312,25 +328,9 @@ export async function GET(request: NextRequest) {
             is_future: b.is_future,
         }));
 
-        // ── 6. Build weekly buckets ───────────────────────────────────────────────
-        const weeklyBuckets = buildDailyBuckets(historyStart, totalMonths, now);
-
-        // L'ancre hebdo doit tenir compte du fait que le premier bucket peut
-        // commencer avant historyStart (lundi de la semaine contenant historyStart)
-        const weeklyRangeStart = historyStart;
-        const weeklyAnchorResult = await pool.query(
-            `SELECT (
-         (SELECT COALESCE(initial_balance, 0) FROM wallets WHERE id = $1)
-         + COALESCE((
-             SELECT SUM(CASE WHEN type='income' THEN amount ELSE -amount END)
-             FROM transactions WHERE wallet_id = $1 AND date < $2
-           ), 0)
-       )::float AS balance`,
-            [parseInt(walletId), format(weeklyRangeStart, 'yyyy-MM-dd')],
-        );
-        const weeklyAnchorBalance: number = parseFloat(weeklyAnchorResult.rows[0]?.balance ?? '0');
-
-        fillBuckets(weeklyBuckets, realTxs, allPredictions, weeklyAnchorBalance);
+        // ── 6. Build daily buckets (same anchor: they start exactly at periodStart)
+        const weeklyBuckets = buildDailyBuckets(periodStart, rangeEnd, now);
+        fillBuckets(weeklyBuckets, realTxs, allPredictions, anchorBalance);
 
         const weekly = weeklyBuckets.map(b => ({
             month: b.label,   // reuse field name so frontend is identical
@@ -355,7 +355,7 @@ export async function GET(request: NextRequest) {
          AND t.date <= $3
        GROUP BY COALESCE(c.name, t.category, 'Sans catégorie'), c.icon, c.color, t.type
        ORDER BY total DESC`,
-            [parseInt(walletId), format(historyStart, 'yyyy-MM-dd'), format(rangeEnd < now ? rangeEnd : now, 'yyyy-MM-dd')],
+            [parseInt(walletId), periodStartStr, format(rangeEnd < now ? rangeEnd : now, 'yyyy-MM-dd')],
         );
 
         const categoryBreakdown: {
@@ -448,8 +448,8 @@ export async function GET(request: NextRequest) {
         const curMonth = kpiResult.rows.find(r => r.month === currentMonthKey);
         const prevMonth = kpiResult.rows.find(r => r.month === prevMonthKey);
 
-        const totalIncome = realTxsMonthly.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-        const totalOutcome = realTxsMonthly.filter(t => t.type === 'outcome').reduce((s, t) => s + t.amount, 0);
+        const totalIncome = realTxs.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+        const totalOutcome = realTxs.filter(t => t.type === 'outcome').reduce((s, t) => s + t.amount, 0);
         const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalOutcome) / totalIncome) * 100) : 0;
 
         return NextResponse.json({
@@ -460,6 +460,8 @@ export async function GET(request: NextRequest) {
             period: {
                 from: format(historyStart, 'yyyy-MM'),
                 to: format(rangeEnd, 'yyyy-MM'),
+                fromDate: periodStartStr,
+                toDate: format(rangeEnd, 'yyyy-MM-dd'),
                 months: totalMonths,
                 historyMonths: Math.max(0, Math.min(totalMonths, differenceInCalendarMonths(now, historyStart) + 1)),
             },

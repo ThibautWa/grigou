@@ -68,7 +68,7 @@ interface AnalyticsData {
     weekly: WeeklyData[];
     categoryBreakdown: { outcome: CategoryData[]; income: CategoryData[] };
     monthVsAverage?: { pastMonths: number; categories: MonthVsAverageRow[] };
-    period?: { from: string; to: string; months: number; historyMonths: number };
+    period?: { from: string; to: string; fromDate?: string; toDate?: string; months: number; historyMonths: number };
     summary: Summary;
 }
 
@@ -149,6 +149,15 @@ const FORECAST_OPTIONS = [0, 3, 6, 12] as const;
 
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const addMonthsYm = (n: number) => { const d = new Date(); return ym(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+const ymd = (d: Date) => `${ym(d)}-${String(d.getDate()).padStart(2, '0')}`;
+/** First day of the month `n` months from now, as 'yyyy-MM-dd'. */
+const monthStartYmd = (n: number) => `${addMonthsYm(n)}-01`;
+/** Last day of the month `n` months from now, as 'yyyy-MM-dd'. */
+const monthEndYmd = (n: number) => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() + n + 1, 0)); };
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_RE = /^\d{4}-\d{2}$/;
+/** 'yyyy-MM-dd' → 'dd/MM/yyyy' */
+const frDate = (s: string) => s.split('-').reverse().join('/');
 
 /** Query string for /api/analytics from the period controls. */
 function periodQuery(preset: PeriodPreset, forecast: number, customFrom: string, customTo: string): string {
@@ -362,16 +371,22 @@ export default function AnalyticsPage() {
     const [walletId, setWalletId] = useState<number | null>(null);
     const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('12');
     const [forecast, setForecast] = useState<number>(3);
-    const [customFrom, setCustomFrom] = useState<string>(() => addMonthsYm(-11));
-    const [customTo, setCustomTo] = useState<string>(() => addMonthsYm(3));
+    const [customFrom, setCustomFrom] = useState<string>(() => monthStartYmd(-11));
+    const [customTo, setCustomTo] = useState<string>(() => monthEndYmd(3));
     const [periodLoaded, setPeriodLoaded] = useState(false);
     useEffect(() => {
         const saved = loadPeriod();
         if (saved && PERIOD_OPTIONS.some((o) => o.value === saved.preset)) {
             setPeriodPreset(saved.preset);
             if (FORECAST_OPTIONS.includes(saved.forecast as any)) setForecast(saved.forecast);
-            if (/^\d{4}-\d{2}$/.test(saved.from)) setCustomFrom(saved.from);
-            if (/^\d{4}-\d{2}$/.test(saved.to)) setCustomTo(saved.to);
+            // Older saves hold whole months ('yyyy-MM'): widen them to their first / last day
+            if (DAY_RE.test(saved.from)) setCustomFrom(saved.from);
+            else if (MONTH_RE.test(saved.from)) setCustomFrom(`${saved.from}-01`);
+            if (DAY_RE.test(saved.to)) setCustomTo(saved.to);
+            else if (MONTH_RE.test(saved.to)) {
+                const [y, m] = saved.to.split('-').map(Number);
+                setCustomTo(ymd(new Date(y, m, 0)));
+            }
         }
         setPeriodLoaded(true);
     }, []);
@@ -381,7 +396,7 @@ export default function AnalyticsPage() {
             window.localStorage.setItem(PERIOD_STORAGE_KEY, JSON.stringify({ preset: periodPreset, forecast, from: customFrom, to: customTo }));
         } catch { /* storage unavailable */ }
     }, [periodLoaded, periodPreset, forecast, customFrom, customTo]);
-    const customValid = /^\d{4}-\d{2}$/.test(customFrom) && /^\d{4}-\d{2}$/.test(customTo) && customFrom <= customTo;
+    const customValid = DAY_RE.test(customFrom) && DAY_RE.test(customTo) && customFrom <= customTo;
     const query = periodPreset === 'custom' && !customValid ? null : periodQuery(periodPreset, forecast, customFrom, customTo);
     const forecastApplies = periodPreset !== 'custom' && periodPreset !== 'last-year';
     const [data, setData] = useState<AnalyticsData | null>(null);
@@ -495,7 +510,9 @@ export default function AnalyticsPage() {
         ? 'depuis janvier'
         : periodPreset === 'last-year'
             ? `sur ${new Date().getFullYear() - 1}`
-            : `sur ${historyMonths} mois`;
+            : periodPreset === 'custom' && data?.period?.fromDate && data.period.toDate
+                ? `du ${frDate(data.period.fromDate)} au ${frDate(data.period.toDate)}`
+                : `sur ${historyMonths} mois`;
 
     // ── Cumulative data ──
     const cumulData = (() => {
@@ -633,20 +650,20 @@ export default function AnalyticsPage() {
                     {periodPreset === 'custom' ? (
                         <div className="flex items-center gap-1.5 text-sm text-fg-muted">
                             <input
-                                type="month"
+                                type="date"
                                 value={customFrom}
                                 max={customTo || undefined}
                                 onChange={e => setCustomFrom(e.target.value)}
-                                aria-label="Du mois"
+                                aria-label="Du"
                                 className="field h-9 w-auto !py-1"
                             />
                             <span>→</span>
                             <input
-                                type="month"
+                                type="date"
                                 value={customTo}
                                 min={customFrom || undefined}
                                 onChange={e => setCustomTo(e.target.value)}
-                                aria-label="Au mois"
+                                aria-label="Au"
                                 className="field h-9 w-auto !py-1"
                             />
                         </div>
