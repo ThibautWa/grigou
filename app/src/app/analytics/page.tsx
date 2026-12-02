@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Loader2 } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
+import CategoryTransactionsModal, { type CategoryTransaction } from '@/components/analytics/CategoryTransactionsModal';
 import { useThemeColors } from '@/components/theme/ThemeProvider';
 import {
     BarChart, Bar,
@@ -80,14 +81,7 @@ interface Wallet {
     owner_name?: string;
 }
 
-interface Transaction {
-    id: number;
-    type: 'income' | 'outcome';
-    amount: number;
-    description: string | null;
-    date: string;
-    category: string | null;
-}
+type Transaction = CategoryTransaction;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -460,6 +454,18 @@ export default function AnalyticsPage() {
         return { pastMonths: src.pastMonths, rows: top, hidden: rows.length - top.length, current: sum('current'), planned: sum('planned'), average: sum('average') };
     }, [data]);
 
+    // ── Category detail window: the transactions behind a slice / legend row / bar ──
+    const [openCat, setOpenCat] = useState<{ title: string; color: string; categories: string[] } | null>(null);
+    const openCategory = (cat: CategoryData, color: string) => {
+        const isOthers = cat.category === 'Autres' && pieData.others.length > 0;
+        setOpenCat({
+            title: isOthers ? `Autres (${pieData.others.length} catégories)` : cat.category,
+            color,
+            categories: isOthers ? pieData.others.map((o) => o.category) : [cat.category],
+        });
+    };
+    useEffect(() => { setOpenCat(null); }, [catTab, walletId, query]);
+
     const catColor = (cat: CategoryData, i: number) => cat.color || PIE_COLORS[i % PIE_COLORS.length];
     const fmtPct = (cat: CategoryData) => (cat.percentage < 1 && Number(cat.total) > 0 ? '<1%' : `${cat.percentage}%`);
 
@@ -505,6 +511,7 @@ export default function AnalyticsPage() {
     useEffect(() => { fetchData(); }, [fetchData]);
 
     const s = data?.summary;
+    const todayYmd = ymd(new Date());
     const historyMonths = data?.period?.historyMonths ?? 0;
     const periodText = periodPreset === 'ytd'
         ? 'depuis janvier'
@@ -940,6 +947,8 @@ export default function AnalyticsPage() {
                                                 minAngle={4}
                                                 stroke={GDs.card}
                                                 strokeWidth={1}
+                                                onClick={(_: unknown, i: number) => openCategory(pieData.slices[i], catColor(pieData.slices[i], i))}
+                                                style={{ cursor: 'pointer' }}
                                             >
                                                 {pieData.slices.map((cat, i) => (
                                                     <Cell key={i} fill={catColor(cat, i)} />
@@ -950,7 +959,14 @@ export default function AnalyticsPage() {
                                     </ResponsiveContainer>
                                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 200 }}>
                                         {pieData.slices.map((cat, i) => (
-                                            <div key={cat.category} style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                                            <button
+                                                type="button"
+                                                key={cat.category}
+                                                onClick={() => openCategory(cat, catColor(cat, i))}
+                                                title="Voir les transactions"
+                                                className="-mx-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+                                                style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}
+                                            >
                                                 <span style={{ width: 10, height: 10, borderRadius: '50%', background: catColor(cat, i), flexShrink: 0 }} />
                                                 <span style={{ flex: 1, fontSize: '0.8125rem', color: GD.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                                                     {cat.category}
@@ -967,7 +983,7 @@ export default function AnalyticsPage() {
                                                 <span style={{ fontSize: '0.7rem', color: GD.muted, width: 28, textAlign: 'right', flexShrink: 0 }}>
                                                     {fmtPct(cat)}
                                                 </span>
-                                            </div>
+                                            </button>
                                         ))}
                                     </div>
                                 </div>
@@ -998,6 +1014,8 @@ export default function AnalyticsPage() {
                                             dataKey="total"
                                             name="Total"
                                             radius={[0, 4, 4, 0]}
+                                            onClick={(_: unknown, i: number) => { const cat = catData[i]; if (cat) setOpenCat({ title: cat.category, color: cat.color || PIE_COLORS[i % PIE_COLORS.length], categories: [cat.category] }); }}
+                                            style={{ cursor: 'pointer' }}
                                         >
                                             {catData.slice(0, 12).map((cat, i) => (
                                                 <Cell key={i} fill={cat.color || PIE_COLORS[i % PIE_COLORS.length]} />
@@ -1006,7 +1024,26 @@ export default function AnalyticsPage() {
                                     </BarChart>
                                 </ResponsiveContainer>
                             )}
+                            {catData.length > 0 && (
+                                <p style={{ color: GD.muted, fontSize: '0.75rem', marginTop: '0.75rem' }}>
+                                    Cliquez sur une catégorie pour voir ses transactions.
+                                </p>
+                            )}
                         </ChartCard>
+                        {openCat && data?.period?.fromDate && data.period.toDate && (
+                            <CategoryTransactionsModal
+                                title={openCat.title}
+                                color={openCat.color}
+                                type={catTab}
+                                categories={openCat.categories}
+                                from={data.period.fromDate}
+                                // Same window as the breakdown: nothing after today
+                                to={data.period.toDate < todayYmd ? data.period.toDate : todayYmd}
+                                periodText={periodText}
+                                transactions={transactions}
+                                onClose={() => setOpenCat(null)}
+                            />
+                        )}
 
 
                         {/* ── Ce mois-ci vs moyenne ── */}
