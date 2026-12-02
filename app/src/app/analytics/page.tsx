@@ -36,6 +36,8 @@ interface CategoryData {
     icon: string;
     color: string;
     total: number;
+    /** Part of `total` coming from recurring transactions. */
+    recurring?: number;
     percentage: number;
 }
 
@@ -120,6 +122,10 @@ const fmtFull = (n: number) =>
 type BarVsExpenseChartType = 'bar' | 'area';
 type CumulativeChartType = 'line' | 'area';
 type CatDisplayType = 'pie' | 'bar';
+/** Colour the breakdown by category, or split it into recurring vs one-off. */
+type CatColorMode = 'category' | 'recurrence';
+const RECURRING_COLOR = '#6366f1';
+const ONE_OFF_COLOR = '#f59e0b';
 type CumulativeGranularity = 'monthly' | 'weekly';
 
 // ─── Period ───────────────────────────────────────────────────────────────────
@@ -415,6 +421,21 @@ export default function AnalyticsPage() {
         return rows.map((c) => ({ ...c, percentage: total > 0 ? Math.round((Number(c.total) / total) * 100) : 0 }));
     }, [data, catTab]);
     const [catDisplay, setCatDisplay] = useState<CatDisplayType>('pie');
+    const [catColorMode, setCatColorMode] = useState<CatColorMode>('category');
+    // Recurring vs one-off totals, and per-category rows for the stacked bars
+    const recSplit = useMemo(() => {
+        const recurring = catData.reduce((sum, c) => sum + Number(c.recurring ?? 0), 0);
+        const total = catData.reduce((sum, c) => sum + Number(c.total), 0);
+        const oneOff = Math.max(0, total - recurring);
+        const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+        return {
+            slices: [
+                { key: 'recurring' as const, label: catTab === 'outcome' ? 'Récurrentes' : 'Récurrents', total: recurring, percentage: pct(recurring), color: RECURRING_COLOR },
+                { key: 'oneoff' as const, label: catTab === 'outcome' ? 'Ponctuelles' : 'Ponctuels', total: oneOff, percentage: pct(oneOff), color: ONE_OFF_COLOR },
+            ],
+            rows: catData.map((c) => ({ ...c, rec: Number(c.recurring ?? 0), oneoff: Math.max(0, Number(c.total) - Number(c.recurring ?? 0)) })),
+        };
+    }, [catData, catTab]);
 
     // Small categories are too thin to see in the ring: past the biggest ones,
     // everything under 3 % is grouped into one "Autres" slice (listed in its tooltip).
@@ -455,7 +476,15 @@ export default function AnalyticsPage() {
     }, [data]);
 
     // ── Category detail window: the transactions behind a slice / legend row / bar ──
-    const [openCat, setOpenCat] = useState<{ title: string; color: string; categories: string[] } | null>(null);
+    const [openCat, setOpenCat] = useState<{ title: string; color: string; categories: string[] | null; recurring?: boolean } | null>(null);
+    const openRecurrence = (recurring: boolean) => setOpenCat({
+        title: catTab === 'outcome'
+            ? (recurring ? 'Dépenses récurrentes' : 'Dépenses ponctuelles')
+            : (recurring ? 'Revenus récurrents' : 'Revenus ponctuels'),
+        color: recurring ? RECURRING_COLOR : ONE_OFF_COLOR,
+        categories: null,
+        recurring,
+    });
     const openCategory = (cat: CategoryData, color: string) => {
         const isOthers = cat.category === 'Autres' && pieData.others.length > 0;
         setOpenCat({
@@ -917,6 +946,14 @@ export default function AnalyticsPage() {
                                             { value: 'income', label: 'Revenus' },
                                         ]}
                                     />
+                                    <SegmentedControl<CatColorMode>
+                                        value={catColorMode}
+                                        onChange={setCatColorMode}
+                                        options={[
+                                            { value: 'category', label: 'Catégories' },
+                                            { value: 'recurrence', label: 'Récurrent / ponctuel' },
+                                        ]}
+                                    />
                                     <SegmentedControl<CatDisplayType>
                                         value={catDisplay}
                                         onChange={setCatDisplay}
@@ -932,6 +969,76 @@ export default function AnalyticsPage() {
                                 <p style={{ color: GD.muted, textAlign: 'center', padding: '3rem 0', fontSize: '0.875rem' }}>
                                     Aucune donnée pour cette période.
                                 </p>
+                            ) : catDisplay === 'pie' && catColorMode === 'recurrence' ? (
+                                <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                    <ResponsiveContainer width={220} height={220}>
+                                        <PieChart>
+                                            <Pie
+                                                data={recSplit.slices.filter((sl) => sl.total > 0)}
+                                                dataKey="total"
+                                                nameKey="label"
+                                                cx="50%" cy="50%"
+                                                outerRadius={95}
+                                                innerRadius={52}
+                                                paddingAngle={2}
+                                                stroke={GDs.card}
+                                                strokeWidth={1}
+                                                onClick={(_: unknown, i: number) => { const sl = recSplit.slices.filter((x) => x.total > 0)[i]; if (sl) openRecurrence(sl.key === 'recurring'); }}
+                                                style={{ cursor: 'pointer' }}
+                                            >
+                                                {recSplit.slices.filter((sl) => sl.total > 0).map((sl) => (
+                                                    <Cell key={sl.key} fill={sl.color} />
+                                                ))}
+                                            </Pie>
+                                            <Tooltip content={<CustomTooltip />} />
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 200 }}>
+                                        {recSplit.slices.map((sl) => (
+                                            <button
+                                                type="button"
+                                                key={sl.key}
+                                                onClick={() => openRecurrence(sl.key === 'recurring')}
+                                                title="Voir les transactions"
+                                                className="-mx-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+                                                style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}
+                                            >
+                                                <span style={{ width: 12, height: 12, borderRadius: '50%', background: sl.color, flexShrink: 0 }} />
+                                                <span style={{ flex: 1, fontSize: '0.875rem', fontWeight: 600, color: GD.text }}>
+                                                    {sl.label}
+                                                    <span style={{ color: GD.muted, fontWeight: 400, fontSize: '0.75rem', marginLeft: 6 }}>
+                                                        {sl.key === 'recurring' ? 'prévu' : 'imprévu'}
+                                                    </span>
+                                                </span>
+                                                <span style={{ fontSize: '0.875rem', fontWeight: 600, color: GD.text, flexShrink: 0 }}>{fmtFull(sl.total)}</span>
+                                                <span style={{ fontSize: '0.75rem', color: GD.muted, width: 34, textAlign: 'right', flexShrink: 0 }}>{sl.percentage}%</span>
+                                            </button>
+                                        ))}
+                                        <div style={{ borderTop: `1px solid ${GD.border}`, margin: '0.25rem 0' }} />
+                                        {recSplit.rows.slice(0, 10).map((c, i) => (
+                                            <button
+                                                type="button"
+                                                key={c.category}
+                                                onClick={() => setOpenCat({ title: c.category, color: catColor(c, i), categories: [c.category] })}
+                                                title={`${fmtFull(c.rec)} récurrent · ${fmtFull(c.oneoff)} ponctuel`}
+                                                className="-mx-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+                                                style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}
+                                            >
+                                                <span style={{ flex: 1, fontSize: '0.8125rem', color: GD.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {c.category}
+                                                </span>
+                                                <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: GD.text, flexShrink: 0 }}>{fmtFull(c.total)}</span>
+                                                <div style={{ width: 96, background: GD.card3, borderRadius: 9999, height: 6, flexShrink: 0, display: 'flex', overflow: 'hidden' }}>
+                                                    <div style={{ width: `${Number(c.total) > 0 ? (c.rec / Number(c.total)) * 100 : 0}%`, background: RECURRING_COLOR, height: 6 }} />
+                                                    <div style={{ width: `${Number(c.total) > 0 ? (c.oneoff / Number(c.total)) * 100 : 0}%`, background: ONE_OFF_COLOR, height: 6 }} />
+                                                </div>
+                                            </button>
+                                        ))}
+                                        {recSplit.rows.length > 10 && (
+                                            <span style={{ fontSize: '0.75rem', color: GD.muted }}>+ {recSplit.rows.length - 10} autres catégories</span>
+                                        )}
+                                    </div>
+                                </div>
                             ) : catDisplay === 'pie' ? (
                                 <div style={{ display: 'flex', flexDirection: 'row', gap: '2rem', alignItems: 'center', flexWrap: 'wrap' }}>
                                     <ResponsiveContainer width={220} height={220}>
@@ -990,7 +1097,7 @@ export default function AnalyticsPage() {
                             ) : (
                                 <ResponsiveContainer width="100%" height={Math.max(240, catData.length * 36)}>
                                     <BarChart
-                                        data={catData.slice(0, 12)}
+                                        data={recSplit.rows.slice(0, 12)}
                                         layout="vertical"
                                         margin={{ left: 8 }}
                                     >
@@ -1010,6 +1117,22 @@ export default function AnalyticsPage() {
                                             width={120}
                                         />
                                         <Tooltip content={<CustomTooltip />} />
+                                        {catColorMode === 'recurrence' ? (
+                                            [
+                                                { key: 'rec', name: 'Récurrent', color: RECURRING_COLOR },
+                                                { key: 'oneoff', name: 'Ponctuel', color: ONE_OFF_COLOR },
+                                            ].map((b) => (
+                                                <Bar
+                                                    key={b.key}
+                                                    dataKey={b.key}
+                                                    name={b.name}
+                                                    stackId="split"
+                                                    fill={b.color}
+                                                    onClick={(_: unknown, i: number) => { const cat = catData[i]; if (cat) setOpenCat({ title: cat.category, color: cat.color || PIE_COLORS[i % PIE_COLORS.length], categories: [cat.category] }); }}
+                                                    style={{ cursor: 'pointer' }}
+                                                />
+                                            ))
+                                        ) : (
                                         <Bar
                                             dataKey="total"
                                             name="Total"
@@ -1021,12 +1144,16 @@ export default function AnalyticsPage() {
                                                 <Cell key={i} fill={cat.color || PIE_COLORS[i % PIE_COLORS.length]} />
                                             ))}
                                         </Bar>
+                                        )}
+                                        {catColorMode === 'recurrence' && <Legend wrapperStyle={{ fontSize: 12 }} />}
                                     </BarChart>
                                 </ResponsiveContainer>
                             )}
                             {catData.length > 0 && (
                                 <p style={{ color: GD.muted, fontSize: '0.75rem', marginTop: '0.75rem' }}>
-                                    Cliquez sur une catégorie pour voir ses transactions.
+                                    {catColorMode === 'recurrence'
+                                        ? "Récurrentes = transactions enregistrées comme récurrences, ponctuelles = tout le reste. Cliquez sur une part ou une catégorie pour voir le détail."
+                                        : 'Cliquez sur une catégorie pour voir ses transactions.'}
                                 </p>
                             )}
                         </ChartCard>
@@ -1036,6 +1163,7 @@ export default function AnalyticsPage() {
                                 color={openCat.color}
                                 type={catTab}
                                 categories={openCat.categories}
+                                recurring={openCat.recurring}
                                 from={data.period.fromDate}
                                 // Same window as the breakdown: nothing after today
                                 to={data.period.toDate < todayYmd ? data.period.toDate : todayYmd}

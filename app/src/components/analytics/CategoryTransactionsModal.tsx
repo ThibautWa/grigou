@@ -41,8 +41,10 @@ interface Props {
     title: string;
     color: string;
     type: 'income' | 'outcome';
-    /** Categories shown (several for "Autres"). */
-    categories: string[];
+    /** Categories shown (several for "Autres"); null = every category but balance adjustments. */
+    categories: string[] | null;
+    /** Only recurring (true) or one-off (false) transactions; all when left out. */
+    recurring?: boolean;
     /** Period, inclusive, as 'yyyy-MM-dd'. */
     from: string;
     to: string;
@@ -51,7 +53,7 @@ interface Props {
     onClose: () => void;
 }
 
-export default function CategoryTransactionsModal({ title, color, type, categories, from, to, periodText, transactions, onClose }: Props) {
+export default function CategoryTransactionsModal({ title, color, type, categories, recurring, from, to, periodText, transactions, onClose }: Props) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
         document.addEventListener('keydown', onKey);
@@ -64,16 +66,17 @@ export default function CategoryTransactionsModal({ title, color, type, categori
     }, [onClose]);
 
     const rows = useMemo(() => {
-        const wanted = new Set(categories);
+        const wanted = categories ? new Set(categories) : null;
         return transactions
-            .filter((t) => t.type === type && wanted.has(txCategory(t)))
+            .filter((t) => t.type === type && (wanted ? wanted.has(txCategory(t)) : txCategory(t) !== 'Ajustement'))
+            .filter((t) => recurring === undefined || !!t.is_recurring === recurring)
             .map((t) => ({ ...t, day: txDay(t.date) }))
             .filter((t) => t.day >= from && t.day <= to)
             .sort((a, b) => (a.day === b.day ? Number(b.amount) - Number(a.amount) : a.day < b.day ? 1 : -1));
-    }, [transactions, categories, type, from, to]);
+    }, [transactions, categories, recurring, type, from, to]);
 
     const total = rows.reduce((s, t) => s + Number(t.amount), 0);
-    const showCategory = categories.length > 1;
+    const showCategory = !categories || categories.length > 1;
 
     return (
         <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

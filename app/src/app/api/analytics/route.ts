@@ -347,7 +347,8 @@ export async function GET(request: NextRequest) {
          COALESCE(c.icon, '')                            AS icon,
          COALESCE(c.color, '#94a3b8')                   AS color,
          t.type,
-         SUM(t.amount)::float                           AS total
+         SUM(t.amount)::float                           AS total,
+         COALESCE(SUM(t.amount) FILTER (WHERE t.is_recurring), 0)::float AS recurring
        FROM transactions t
        LEFT JOIN categories c ON c.id = t.category_id
        WHERE t.wallet_id = $1
@@ -359,8 +360,8 @@ export async function GET(request: NextRequest) {
         );
 
         const categoryBreakdown: {
-            outcome: { category: string; icon: string; color: string; total: number; percentage: number }[];
-            income: { category: string; icon: string; color: string; total: number; percentage: number }[];
+            outcome: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
+            income: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
         } = { outcome: [], income: [] };
 
         const totals = { income: 0, outcome: 0 };
@@ -372,6 +373,7 @@ export async function GET(request: NextRequest) {
                 icon: row.icon,
                 color: row.color,
                 total: row.total,
+                recurring: row.recurring,   // part coming from recurring transactions
                 percentage: Math.round((row.total / t) * 100),
             });
         }
