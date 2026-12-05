@@ -13,6 +13,8 @@ export const authConfig: NextAuthConfig = {
 
       // Pages publiques (landing, auth, etc.)
       const isLandingPage = nextUrl.pathname === '/';
+      // Guides : contenu public, accessible connecté ou non
+      const isPublicContent = nextUrl.pathname === '/guides' || nextUrl.pathname.startsWith('/guides/');
       const isAuthPage = nextUrl.pathname === '/login'
         || nextUrl.pathname === '/register'
         || nextUrl.pathname === '/forgot-password'
@@ -24,7 +26,7 @@ export const authConfig: NextAuthConfig = {
         nextUrl.pathname.startsWith(route)
       );
 
-      if (isPublicApiRoute) {
+      if (isPublicApiRoute || isPublicContent) {
         return true;
       }
 

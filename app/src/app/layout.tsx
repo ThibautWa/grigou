@@ -19,11 +19,11 @@ const playfair = Playfair_Display({
 export const metadata: Metadata = {
   metadataBase: new URL('https://grigou.fr'),
   title: {
-    default: 'Grigou – Application de gestion de budget gratuite',
+    default: 'Grigou – Gestionnaire de budget gratuit et sans pub',
     template: '%s | Grigou',
   },
-  description: 'Grigou, l’application de gestion de budget personnel gratuite : suivez vos dépenses, prévoyez votre solde et partagez vos budgets. Sans pub, sans connexion bancaire.',
-  keywords: ['gestion de budget', 'budget personnel', 'application budget', 'suivi des dépenses', 'prévision de solde', 'budget partagé'],
+  description: 'Grigou, le gestionnaire de budget personnel gratuit : suivez vos dépenses, prévoyez votre solde et partagez vos budgets. Sans pub, sans connexion bancaire.',
+  keywords: ['gestionnaire de budget', 'gestion de budget', 'budget personnel', 'application budget', 'suivi des dépenses', 'prévision de solde', 'budget partagé'],
   authors: [{ name: 'Grigou' }],
   openGraph: {
     title: 'Grigou – Gestionnaire de Budget Personnel',
