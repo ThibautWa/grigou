@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { auth } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import LandingClient from '@/components/landing/LandingClient';
+import SiteFooter from '@/components/site/SiteFooter';
 
 export const metadata: Metadata = {
     alternates: { canonical: '/' },
@@ -15,5 +16,5 @@ export default async function LandingPage() {
         redirect('/dashboard');
     }
 
-    return <LandingClient />;
+    return <LandingClient footer={<SiteFooter />} />;
 }

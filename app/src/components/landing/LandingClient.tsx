@@ -1,6 +1,7 @@
 // components/landing/LandingClient.tsx
 'use client';
 
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
     ArrowRight, BarChart3, CalendarClock, Check, Layers, Repeat, Tags, Users,
@@ -91,8 +92,16 @@ const jsonLd = [
         '@context': 'https://schema.org',
         '@type': 'WebSite',
         name: 'Grigou',
+        alternateName: 'Grigou, gestionnaire de budget',
         url: 'https://grigou.fr/',
         inLanguage: 'fr-FR',
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'Organization',
+        name: 'Grigou',
+        url: 'https://grigou.fr/',
+        logo: 'https://grigou.fr/dark-logo.png',
     },
     {
         '@context': 'https://schema.org',
@@ -105,7 +114,8 @@ const jsonLd = [
     },
 ];
 
-export default function LandingClient() {
+/** `footer` is rendered by the server page, so the guide list stays out of this client bundle. */
+export default function LandingClient({ footer }: { footer: ReactNode }) {
     return (
         <div className="min-h-screen">
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
@@ -119,6 +129,7 @@ export default function LandingClient() {
                         <a href="#apercu" className="hover:text-fg">Aperçu</a>
                         <a href="#confidentialite" className="hover:text-fg">Confidentialité</a>
                         <a href="#faq" className="hover:text-fg">FAQ</a>
+                        <Link href="/guides" className="hover:text-fg">Guides</Link>
                     </nav>
                     <div className="ml-auto flex items-center gap-1.5">
                         <ThemeIconButton />
@@ -137,7 +148,7 @@ export default function LandingClient() {
                             Gratuit, sans publicité
                         </p>
                         <h1 className="font-display text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl md:text-6xl">
-                            Votre budget, clair aujourd’hui et prévisible demain.
+                            Le gestionnaire de budget clair aujourd’hui, prévisible demain.
                         </h1>
                         <p className="mt-6 max-w-2xl text-lg leading-relaxed text-fg-muted">
                             Grigou est une application de gestion de budget gratuite : elle suit vos dépenses, prévoit votre
@@ -268,12 +279,7 @@ export default function LandingClient() {
                 </section>
             </main>
 
-            <footer className="border-t border-line">
-                <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 text-sm text-fg-subtle sm:flex-row sm:items-center sm:justify-between md:px-6">
-                    <Logo href="/" size={22} />
-                    <p>Application de gestion de budget personnel gratuite, hébergée en France.</p>
-                </div>
-            </footer>
+            {footer}
         </div>
     );
 }
