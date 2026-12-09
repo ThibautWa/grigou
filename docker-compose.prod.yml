@@ -147,6 +147,8 @@ services:
 
     networks:
       - grigou-network
+      # AuctionWatcher (projet séparé) : nginx joint aw_app sur ce réseau interne dédié
+      - aw-proxy
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost/api/health"]
@@ -196,3 +198,7 @@ networks:
   grigou-network:
     driver: bridge
     name: grigou_network
+  # Créé à part (docker network create --internal aw_proxy), partagé avec ~/apps/auctionwatcher
+  aw-proxy:
+    external: true
+    name: aw_proxy
