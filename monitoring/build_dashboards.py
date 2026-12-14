@@ -356,9 +356,151 @@ def containers_dashboard():
     }
 
 
+# ---------------------------------------------------------------------------
+# Dashboard 4: AuctionWatcher (aw_app / aw_db logs, nginx JSON logs, cAdvisor)
+# ---------------------------------------------------------------------------
+AW = '{container="aw_app"}'
+AWDB = '{container="aw_db"}'
+AW_NGX = '{container="grigou_nginx", stream="stdout"} |= "auctionwatcher.grigou.fr" | json host, status, method, uri, request_time, remote_addr | host = "auctionwatcher.grigou.fr"'
+AW_ERR = '|~ "(?i)(erreur|error|interrompu|impossible|fatal|\\\\[ERR\\\\])"'
+AW_CALC = '|= "Données complètes maison" | regexp "maison (?P<house>[0-9]+) calculées en (?P<dur>[0-9.]+) s"'
+AW_CLIENTS = '|= "[WS]" |= " total)" | regexp "\\\\((?P<clients>[0-9]+) total\\\\)"'
+AW_HOUSES = [color_override("maison 110", "blue"), color_override("maison 113", "red")]
+
+
+def logs_panel(title, expr, pos):
+    return {"type": "logs", "title": title, "id": nid(), "gridPos": pos, "datasource": LOKI,
+            "targets": [loki_target(expr)],
+            "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True}}
+
+
+def auctionwatcher_dashboard():
+    R = "[$__range]"
+    I = "[$__interval]"
+    N = '{name=~"aw_app|aw_db"}'
+    panels = []
+    y = 0
+
+    panels.append(row("Santé", y)); y += 1
+    up = [{"color": "red", "value": None}, {"color": "green", "value": 1}]
+    panels += [
+        stat("aw_app en ligne", [prom_target('count(container_last_seen{name="aw_app"} > time() - 60) or vector(0)',
+                                             instant=True)], grid(0, y, 3, 4), thresholds=up,
+             color_mode="background", desc="1 = le conteneur tourne (vu par cAdvisor dans la dernière minute)."),
+        stat("aw_db en ligne", [prom_target('count(container_last_seen{name="aw_db"} > time() - 60) or vector(0)',
+                                            instant=True)], grid(3, y, 3, 4), thresholds=up, color_mode="background"),
+        stat("Démarré depuis", [prom_target('max(time() - container_start_time_seconds{name="aw_app"})', instant=True)],
+             grid(6, y, 4, 4), unit="s", desc="Temps depuis le dernier (re)démarrage de aw_app."),
+        stat("Clients WebSocket", [loki_target(f'max(max_over_time({AW} {AW_CLIENTS} | unwrap clients [6h]))',
+                                               instant=True)], grid(10, y, 3, 4),
+             desc="Dernier nombre de clients connectés annoncé par l'app (sur 6 h)."),
+        stat("Mises à jour reçues", [loki_target(
+            f'sum(count_over_time({AW} |= "Nouvelles données du collecteur" {R}))', instant=True)], grid(13, y, 4, 4),
+             desc="Imports du collecteur (PC) signalés par NOTIFY aw_update, sur la période."),
+        stat("Erreurs aw_app", [loki_target(f'sum(count_over_time({AW} {AW_ERR} {R})) or vector(0)', instant=True)],
+             grid(17, y, 3, 4), thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 1},
+                                             {"color": "red", "value": 20}], color_mode="background"),
+        stat("Requêtes HTTPS", [loki_target(f'sum(count_over_time({AW_NGX} {R}))', instant=True)], grid(20, y, 4, 4),
+             desc="Requêtes nginx vers auctionwatcher.grigou.fr (logs JSON, après déploiement de la conf nginx)."),
+    ]
+    y += 4
+    panels += [
+        timeseries("CPU", [prom_target(f'sum by (name) (rate(container_cpu_usage_seconds_total{N}[$__rate_interval]))',
+                                       "{{name}}")], grid(0, y, 8, 8), unit="percentunit",
+                   desc="Limite : 1 cœur par conteneur (cpus: 1.0)."),
+        timeseries("Mémoire / limite", [
+            prom_target(f'sum by (name) (container_memory_rss{N})', "{{name}}"),
+            prom_target(f'max by (name) (container_spec_memory_limit_bytes{N})', "limite {{name}}", ref="B")],
+            grid(8, y, 8, 8), unit="bytes", fill=0,
+            desc="RSS comparée à mem_limit (1 Go pour aw_app, 768 Mo pour aw_db)."),
+        timeseries("Réseau", [
+            prom_target(f'sum by (name) (rate(container_network_receive_bytes_total{N}[$__rate_interval]))',
+                        "reçu {{name}}"),
+            prom_target(f'sum by (name) (rate(container_network_transmit_bytes_total{N}[$__rate_interval]))',
+                        "envoyé {{name}}", ref="B")], grid(16, y, 8, 8), unit="Bps"),
+    ]
+    y += 8
+
+    panels.append(row("Collecte et calculs", y)); y += 1
+    panels += [
+        timeseries("Mises à jour du collecteur", [loki_target(
+            f'sum(count_over_time({AW} |= "Nouvelles données du collecteur" {I}))', "mises à jour")],
+            grid(0, y, 8, 8), draw="bars", fill=80, interval="15m",
+            desc="Chaque barre = nombre d'imports reçus du collecteur. Un trou = le PC ne collecte plus."),
+        timeseries("Durée du calcul des données par maison", [loki_target(
+            f'max by (house) (max_over_time({AW} {AW_CALC} | unwrap dur {I}))', "maison {{house}}")],
+            grid(8, y, 8, 8), unit="s", interval="15m", overrides=AW_HOUSES,
+            desc="Temps pour assembler les données complètes d'une maison (110 = Alliance, 113 = Horde)."),
+        timeseries("Clients WebSocket et diffusions", [
+            loki_target(f'max(max_over_time({AW} {AW_CLIENTS} | unwrap clients {I}))', "clients connectés"),
+            loki_target(f'sum(count_over_time({AW} |= "Broadcast" {I}))', "diffusions", ref="B")],
+            grid(16, y, 8, 8), interval="15m"),
+    ]
+    y += 8
+
+    panels.append(row("Trafic du site (nginx, logs JSON — se remplit après déploiement de la conf nginx)", y)); y += 1
+    panels += [
+        timeseries("Requêtes par statut", [loki_target(
+            f'sum by (status) (count_over_time({AW_NGX} {I}))', "{{status}}")],
+            grid(0, y, 8, 8), stack=True, draw="bars", fill=80, interval="15m"),
+        timeseries("Temps de réponse (p95) par route", [loki_target(
+            f'quantile_over_time(0.95, {AW_NGX} | uri =~ "/api/.*" | label_format route="{{{{regexReplaceAll \\"/[0-9]+\\" .uri \\"/:id\\"}}}}" | unwrap request_time {I}) by (route)',
+            "{{route}}")], grid(8, y, 8, 8), unit="s", interval="15m"),
+        timeseries("Connexions (login) par statut", [loki_target(
+            f'sum by (status) (count_over_time({AW_NGX} | uri = "/api/auth/login" {I}))', "{{status}}")],
+            grid(16, y, 8, 8), stack=True, draw="bars", fill=80, interval="1h",
+            desc="401 = mauvais identifiants, 429/503 = limitation anti force brute."),
+    ]
+    y += 8
+    panels += [
+        bars("Routes les plus appelées", loki_target(
+            f'topk(15, sum by (uri) (count_over_time({AW_NGX} | uri =~ "/api/.*" {R})))', instant=True),
+             "uri", grid(0, y, 12, 9)),
+        bars("Adresses IP les plus actives", loki_target(
+            f'topk(15, sum by (remote_addr) (count_over_time({AW_NGX} {R})))', instant=True),
+             "remote_addr", grid(12, y, 12, 9), desc="Site privé : on doit surtout voir les IP des utilisateurs invités."),
+    ]
+    y += 9
+
+    panels.append(row("Erreurs et journaux", y)); y += 1
+    panels += [
+        timeseries("Lignes d'erreur par catégorie", [loki_target(
+            f'sum by (tag) (count_over_time({AW} {AW_ERR} | regexp "^\\\\[(?P<tag>[A-Z]+)\\\\]" {I}))', "{{tag}}")],
+            grid(0, y, 12, 8), stack=True, draw="bars", fill=80, interval="1h",
+            desc="Catégorie = préfixe du message ([DB], [WS], [HTTP], [BNET], [ERR]…)."),
+        timeseries("Activité des logs par catégorie", [loki_target(
+            f'sum by (tag) (count_over_time({AW} | regexp "^\\\\[(?P<tag>[A-Z]+)\\\\]" {I}))', "{{tag}}")],
+            grid(12, y, 12, 8), stack=True, draw="bars", fill=80, interval="1h"),
+    ]
+    y += 8
+    panels += [
+        logs_panel("Erreurs aw_app", f'{AW} {AW_ERR}', grid(0, y, 12, 10)),
+        logs_panel("Erreurs PostgreSQL (aw_db)", f'{AWDB} |~ "(ERROR|FATAL|PANIC|WARNING):"', grid(12, y, 12, 10)),
+    ]
+    y += 10
+    panels.append(logs_panel("Journaux aw_app (hors connexions au pool)",
+                             f'{AW} != "Nouvelle connexion au pool" |~ "(?i)$search"', grid(0, y, 24, 12)))
+
+    search_var = {"name": "search", "label": "Filtre logs (regex)", "type": "textbox", "query": "", "hide": 0,
+                  "current": {"text": "", "value": ""}}
+    return {
+        "uid": "auctionwatcher", "title": "AuctionWatcher", "tags": ["auctionwatcher", "loki", "cadvisor"],
+        "timezone": "browser", "schemaVersion": 39, "editable": True, "refresh": "1m",
+        "time": {"from": "now-24h", "to": "now"},
+        "templating": {"list": [ds_var("prometheus", "Prometheus", "prometheus"), ds_var("loki", "Loki", "loki"),
+                                search_var]},
+        "annotations": {"list": []}, "panels": panels,
+        "links": [{"title": "Conteneurs Docker", "type": "link", "url": "/d/docker-containers?var-container=aw_app&var-container=aw_db",
+                   "icon": "dashboard"}],
+        "description": "AuctionWatcher (auctionwatcher.grigou.fr) : santé des conteneurs, collecte, trafic nginx "
+                       "et erreurs, à partir de cAdvisor et des logs Loki.",
+    }
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for name, d in [("grigou-traffic.json", traffic_dashboard()), ("grigou-activity.json", activity_dashboard()),
-                    ("docker-containers.json", containers_dashboard())]:
+                    ("docker-containers.json", containers_dashboard()),
+                    ("auctionwatcher.json", auctionwatcher_dashboard())]:
         (OUT / name).write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
         print("written", OUT / name, len(d["panels"]), "panels")
