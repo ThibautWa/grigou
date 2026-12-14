@@ -274,8 +274,91 @@ def activity_dashboard():
     }
 
 
+# ---------------------------------------------------------------------------
+# Dashboard 3: Docker containers (cAdvisor metrics + Loki logs)
+# ---------------------------------------------------------------------------
+PROM = {"type": "prometheus", "uid": "${prometheus}"}
+CSEL = 'name=~"$container"'
+
+
+def prom_target(expr, legend="", instant=False, ref="A", fmt="time_series"):
+    return {"refId": ref, "datasource": PROM, "expr": expr, "legendFormat": legend,
+            "instant": instant, "range": not instant, "format": fmt}
+
+
+def containers_dashboard():
+    R = "[$__range]"
+    panels = []
+    y = 0
+    panels.append(row("Ressources", y)); y += 1
+    panels += [
+        timeseries("CPU", [prom_target(f'sum by (name) (rate(container_cpu_usage_seconds_total{{{CSEL}}}[$__rate_interval]))',
+                                       "{{name}}")], grid(0, y, 12, 8), unit="percentunit",
+                   desc="1 = un cœur entier."),
+        timeseries("Mémoire (RSS)", [prom_target(f'sum by (name) (container_memory_rss{{{CSEL}}})', "{{name}}")],
+                   grid(12, y, 12, 8), unit="bytes"),
+    ]
+    y += 8
+    panels += [
+        timeseries("Réseau reçu", [prom_target(
+            f'sum by (name) (rate(container_network_receive_bytes_total{{{CSEL}}}[$__rate_interval]))', "{{name}}")],
+            grid(0, y, 12, 8), unit="Bps"),
+        timeseries("Réseau envoyé", [prom_target(
+            f'sum by (name) (rate(container_network_transmit_bytes_total{{{CSEL}}}[$__rate_interval]))', "{{name}}")],
+            grid(12, y, 12, 8), unit="Bps"),
+    ]
+    y += 8
+    panels.append(row("Disponibilité", y)); y += 1
+    panels += [
+        bars("Démarré depuis", prom_target(f'max by (name) (time() - container_start_time_seconds{{{CSEL}}})',
+                                           instant=True), "name", grid(0, y, 12, 8), unit="s",
+             desc="Temps écoulé depuis le dernier démarrage du conteneur."),
+        bars("Démarrages sur la période", prom_target(
+            f'count by (name) (count by (name, id) (last_over_time(container_start_time_seconds{{{CSEL}}}{R})))'
+            f' + sum by (name) (changes(container_start_time_seconds{{{CSEL}}}{R})) - 1',
+            instant=True), "name", grid(12, y, 12, 8),
+             desc="Redémarrages ou recréations (redéploiement) du conteneur pendant la période affichée. 0 = stable."),
+    ]
+    y += 8
+    panels.append(row("Journaux", y)); y += 1
+    panels += [
+        timeseries("Lignes de log par conteneur", [loki_target(
+            'sum by (container) (count_over_time({container=~"$container"} [$__interval]))', "{{container}}")],
+            grid(0, y, 12, 8), stack=True, draw="bars", fill=80),
+        timeseries("Lignes d'erreur par conteneur", [loki_target(
+            'sum by (container) (count_over_time({container=~"$container"} |~ "(?i)(error|exception|fatal|panic)" [$__interval]))',
+            "{{container}}")], grid(12, y, 12, 8), stack=True, draw="bars", fill=80),
+    ]
+    y += 8
+    panels.append(
+        {"type": "logs", "title": "Journaux", "id": nid(), "gridPos": grid(0, y, 24, 14), "datasource": LOKI,
+         "targets": [loki_target('{container=~"$container"} |~ "(?i)$search"')],
+         "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True,
+                     "showLabels": True}})
+
+    container_var = {
+        "name": "container", "label": "Conteneur", "type": "query", "datasource": PROM,
+        "query": {"query": 'label_values(container_last_seen{name=~".+"}, name)', "refId": "containers"},
+        "definition": 'label_values(container_last_seen{name=~".+"}, name)',
+        "refresh": 2, "sort": 1, "multi": True, "includeAll": True, "allValue": ".+",
+        "current": {"text": ["aw_app", "aw_db"], "value": ["aw_app", "aw_db"]}, "hide": 0, "options": []}
+    search_var = {"name": "search", "label": "Filtre logs (regex)", "type": "textbox", "query": "", "hide": 0,
+                  "current": {"text": "", "value": ""}}
+    return {
+        "uid": "docker-containers", "title": "Conteneurs Docker", "tags": ["docker", "cadvisor", "loki"],
+        "timezone": "browser", "schemaVersion": 39, "editable": True, "refresh": "1m",
+        "time": {"from": "now-24h", "to": "now"},
+        "templating": {"list": [ds_var("prometheus", "Prometheus", "prometheus"), ds_var("loki", "Loki", "loki"),
+                                container_var, search_var]},
+        "annotations": {"list": []}, "panels": panels,
+        "description": "CPU, mémoire, réseau, démarrages (cAdvisor) et journaux (Loki) de tous les conteneurs du VPS, "
+                       "dont auctionwatcher (aw_app, aw_db).",
+    }
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, d in [("grigou-traffic.json", traffic_dashboard()), ("grigou-activity.json", activity_dashboard())]:
+    for name, d in [("grigou-traffic.json", traffic_dashboard()), ("grigou-activity.json", activity_dashboard()),
+                    ("docker-containers.json", containers_dashboard())]:
         (OUT / name).write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
         print("written", OUT / name, len(d["panels"]), "panels")
