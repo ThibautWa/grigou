@@ -497,10 +497,167 @@ def auctionwatcher_dashboard():
     }
 
 
+# ---------------------------------------------------------------------------
+# Dashboard 5: AuctionWatcher clients (nginx aw_json logs)
+# ---------------------------------------------------------------------------
+AWC = ('{container="grigou_nginx", stream="stdout"} |= "auctionwatcher.grigou.fr" | json | __error__ = ""'
+       ' | host = "auctionwatcher.grigou.fr" | remote_addr =~ "$ip" | session =~ "$session" | user =~ "$user"')
+DEVICE = ('| label_format device=`{{ $ua := ToLower .user_agent }}{{ if or (contains "bot" $ua) (contains "crawl" $ua)'
+          ' (contains "spider" $ua) (contains "curl" $ua) (contains "python" $ua) (contains "go-http" $ua) }}robot'
+          '{{ else if or (contains "mobile" $ua) (contains "android" $ua) (contains "iphone" $ua) (contains "ipad" $ua) }}'
+          'mobile{{ else if eq $ua "" }}inconnu{{ else }}ordinateur{{ end }}`')
+BROWSER = ('| label_format browser=`{{ if contains "Edg/" .user_agent }}Edge{{ else if contains "Firefox/" .user_agent }}'
+           'Firefox{{ else if contains "Chrome/" .user_agent }}Chrome{{ else if contains "Safari/" .user_agent }}Safari'
+           '{{ else }}autre{{ end }}`')
+TS = '| label_format ts=`{{ __timestamp__ | unixEpoch }}`'
+CL = "{{$client}}"
+
+
+def client_bars(title, expr, pos, unit="short", desc="", decimals=None):
+    t = loki_target(expr, CL, instant=True)
+    b = bars(title, t, "x", pos, unit=unit, desc=desc)
+    b["fieldConfig"]["defaults"]["displayName"] = "${__field.labels.$client}"
+    if decimals is not None:
+        b["fieldConfig"]["defaults"]["decimals"] = decimals
+    return b
+
+
+def pie(title, target, pos, desc=""):
+    return {"type": "piechart", "title": title, "id": nid(), "gridPos": pos, "description": desc,
+            "datasource": target["datasource"], "targets": [target],
+            "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "palette-classic"}}, "overrides": []},
+            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                        "pieType": "donut", "legend": {"displayMode": "table", "placement": "right",
+                                                       "values": ["value", "percent"], "showLegend": True},
+                        "tooltip": {"mode": "single"}}}
+
+
+def aw_clients_dashboard():
+    R = "[$__range]"
+    I = "[$__interval]"
+    panels = []
+    y = 0
+    panels.append(row("Vue d'ensemble (période sélectionnée)", y)); y += 1
+    panels += [
+        stat("Requêtes", [loki_target(f'sum(count_over_time({AWC} {R}))', instant=True)], grid(0, y, 4, 4)),
+        stat("Clients uniques", [loki_target(f'count(sum by ($client) (count_over_time({AWC} {R})))', instant=True)],
+             grid(4, y, 4, 4), desc="Nombre de valeurs distinctes du critère « Regrouper par » (IP, session ou utilisateur)."),
+        stat("Sessions uniques", [loki_target(
+            f'count(sum by (session) (count_over_time({AWC} | session != "" {R})))', instant=True)], grid(8, y, 4, 4),
+             desc="Jetons de session distincts (un par connexion / appareil)."),
+        stat("Erreurs 4xx / 5xx", [loki_target(f'sum(count_over_time({AWC} | status >= 400 {R})) or vector(0)',
+                                               instant=True)], grid(12, y, 4, 4),
+             thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 1}]),
+        stat("Données envoyées", [loki_target(f'sum(sum_over_time({AWC} | unwrap bytes {R}))', instant=True)],
+             grid(16, y, 4, 4), unit="bytes"),
+        stat("Connexions WebSocket", [loki_target(f'sum(count_over_time({AWC} | uri = "/ws" {R})) or vector(0)',
+                                                  instant=True)], grid(20, y, 4, 4),
+             desc="Connexions WebSocket terminées sur la période (nginx logge une connexion à sa fermeture)."),
+    ]
+    y += 4
+
+    panels.append(row("Par client", y)); y += 1
+    panels.append(timeseries("Requêtes par client", [loki_target(
+        f'topk(10, sum by ($client) (count_over_time({AWC} {I})))', CL)], grid(0, y, 24, 8), stack=True,
+        draw="bars", fill=80, interval="5m"))
+    y += 8
+    panels += [
+        client_bars("Requêtes", f'topk(15, sum by ($client) (count_over_time({AWC} {R})))', grid(0, y, 8, 9)),
+        client_bars("Données envoyées", f'topk(15, sum by ($client) (sum_over_time({AWC} | unwrap bytes {R})))',
+                    grid(8, y, 8, 9), unit="bytes"),
+        client_bars("Temps de réponse p95", f'topk(15, quantile_over_time(0.95, {AWC} | uri != "/ws" | unwrap request_time {R}) by ($client))',
+                    grid(16, y, 8, 9), unit="s", decimals=3, desc="Hors WebSocket (dont la durée est celle de la connexion)."),
+    ]
+    y += 9
+    panels += [
+        client_bars("Erreurs 4xx / 5xx", f'topk(15, sum by ($client) (count_over_time({AWC} | status >= 400 {R})))',
+                    grid(0, y, 8, 9)),
+        client_bars("Première requête", f'min by ($client) (min_over_time({AWC} {TS} | unwrap ts {R})) * 1000',
+                    grid(8, y, 8, 9), unit="dateTimeAsLocal", desc="Première requête vue sur la période affichée."),
+        client_bars("Dernière requête", f'max by ($client) (max_over_time({AWC} {TS} | unwrap ts {R})) * 1000',
+                    grid(16, y, 8, 9), unit="dateTimeFromNow"),
+    ]
+    y += 9
+
+    panels.append(row("Appareils et navigateurs", y)); y += 1
+    panels += [
+        pie("Requêtes par type d'appareil", loki_target(
+            f'sum by (device) (count_over_time({AWC} {DEVICE} {R}))', "{{device}}", instant=True), grid(0, y, 8, 8),
+            desc="Déduit du User-Agent : mobile, ordinateur ou robot."),
+        pie("Requêtes par navigateur", loki_target(
+            f'sum by (browser) (count_over_time({AWC} {BROWSER} {R}))', "{{browser}}", instant=True), grid(8, y, 8, 8)),
+        pie("Clients par type d'appareil", loki_target(
+            f'count by (device) (sum by (device, $client) (count_over_time({AWC} {DEVICE} {R})))', "{{device}}",
+            instant=True), grid(16, y, 8, 8)),
+    ]
+    y += 8
+
+    panels.append(row("Routes", y)); y += 1
+    panels += [
+        timeseries("Requêtes par route", [loki_target(
+            f'sum by (uri) (count_over_time({AWC} {I}))', "{{uri}}")], grid(0, y, 12, 8), stack=True, draw="bars",
+            fill=80, interval="5m"),
+        timeseries("Temps de réponse p95 par route", [loki_target(
+            f'quantile_over_time(0.95, {AWC} | uri != "/ws" | unwrap request_time {I}) by (uri)', "{{uri}}")],
+            grid(12, y, 12, 8), unit="s", interval="5m"),
+    ]
+    y += 8
+    route_client = loki_target(f'topk(20, sum by (uri, $client) (count_over_time({AWC} {R})))',
+                               "{{uri}} — " + CL, instant=True)
+    rc = bars("Requêtes par route et par client", route_client, "uri", grid(0, y, 24, 10))
+    rc["fieldConfig"]["defaults"]["displayName"] = "${__field.labels.uri} — ${__field.labels.$client}"
+    panels.append(rc)
+    y += 10
+
+    panels.append(row("Sécurité et erreurs", y)); y += 1
+    panels += [
+        timeseries("Tentatives de connexion par IP et statut", [loki_target(
+            f'sum by (remote_addr, status) (count_over_time({AWC} | uri = "/api/auth/login" {I}))',
+            "{{remote_addr}} ({{status}})")], grid(0, y, 12, 8), stack=True, draw="bars", fill=80, interval="1h",
+            desc="200 = connexion réussie, 401 = mauvais identifiants, 503 = bloqué par la limite anti force brute."),
+        timeseries("Erreurs 4xx / 5xx par client", [loki_target(
+            f'sum by ($client, status) (count_over_time({AWC} | status >= 400 {I}))', CL + " ({{status}})")],
+            grid(12, y, 12, 8), stack=True, draw="bars", fill=80, interval="1h"),
+    ]
+    y += 8
+
+    panels.append(row("WebSocket (mises à jour en direct)", y)); y += 1
+    panels += [
+        client_bars("Connexions WebSocket par client", f'topk(15, sum by ($client) (count_over_time({AWC} | uri = "/ws" {R})))',
+                    grid(0, y, 12, 8)),
+        client_bars("Temps passé connecté (WebSocket)", f'topk(15, sum by ($client) (sum_over_time({AWC} | uri = "/ws" | unwrap request_time {R})))',
+                    grid(12, y, 12, 8), unit="s", desc="Somme des durées des connexions WebSocket fermées sur la période."),
+    ]
+    y += 8
+    panels.append(logs_panel("Requêtes (filtrées)", AWC, grid(0, y, 24, 12)))
+
+    def textbox(name, label):
+        return {"name": name, "label": label, "type": "textbox", "query": ".*", "hide": 0,
+                "current": {"text": ".*", "value": ".*"}}
+    client_var = {"name": "client", "label": "Regrouper par", "type": "custom", "hide": 0, "multi": False,
+                  "includeAll": False, "query": "IP : remote_addr,Session : session,Utilisateur : user",
+                  "current": {"text": "IP", "value": "remote_addr"},
+                  "options": [{"text": "IP", "value": "remote_addr", "selected": True},
+                              {"text": "Session", "value": "session", "selected": False},
+                              {"text": "Utilisateur", "value": "user", "selected": False}]}
+    return {
+        "uid": "auctionwatcher-clients", "title": "AuctionWatcher – Clients", "tags": ["auctionwatcher", "loki", "nginx"],
+        "timezone": "browser", "schemaVersion": 39, "editable": True, "refresh": "1m",
+        "time": {"from": "now-24h", "to": "now"},
+        "templating": {"list": [ds_var("loki", "Loki", "loki"), client_var, textbox("ip", "IP (regex)"),
+                                textbox("session", "Session (regex)"), textbox("user", "Utilisateur (regex)")]},
+        "annotations": {"list": []}, "panels": panels,
+        "links": [{"title": "AuctionWatcher", "type": "link", "url": "/d/auctionwatcher", "icon": "dashboard"}],
+        "description": "Requêtes d'auctionwatcher.grigou.fr par client (IP, session, utilisateur), appareil, route, "
+                       "erreurs et WebSocket, d'après les logs nginx (format aw_json).",
+    }
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for name, d in [("grigou-traffic.json", traffic_dashboard()), ("grigou-activity.json", activity_dashboard()),
                     ("docker-containers.json", containers_dashboard()),
-                    ("auctionwatcher.json", auctionwatcher_dashboard())]:
+                    ("auctionwatcher.json", auctionwatcher_dashboard()),
+                    ("auctionwatcher-clients.json", aw_clients_dashboard())]:
         (OUT / name).write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
         print("written", OUT / name, len(d["panels"]), "panels")
