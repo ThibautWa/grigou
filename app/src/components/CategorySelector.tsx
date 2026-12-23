@@ -55,19 +55,11 @@ export default function CategorySelector({
         }
     };
 
-    // Rafraîchir les catégories (appelé après ajout/modification)
-    const refreshCategories = () => {
-        fetchCategories();
-    };
-
-    // Exposer la fonction de rafraîchissement
+    // Se rafraîchir après un ajout / une modification dans CategoryManager
+    // (événement et non fonction globale : plusieurs sélecteurs peuvent être affichés)
     useEffect(() => {
-        // @ts-ignore
-        window.refreshCategorySelector = refreshCategories;
-        return () => {
-            // @ts-ignore
-            delete window.refreshCategorySelector;
-        };
+        window.addEventListener('categories-changed', fetchCategories);
+        return () => window.removeEventListener('categories-changed', fetchCategories);
     }, [type]);
 
     const selectedCategory = categories.find(c => c.id === value);
@@ -167,7 +159,7 @@ export default function CategorySelector({
                     </div>
 
                     {/* Liste des catégories */}
-                    <div className="max-h-52 overflow-y-auto">
+                    <div className="max-h-44 overflow-y-auto">
                         {/* Catégories système */}
                         {filteredSystemCategories.length > 0 && (
                             <div>

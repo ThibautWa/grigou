@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, ArrowDownRight, ArrowUpRight, Loader2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 import CategorySelector from './CategorySelector';
@@ -14,6 +15,8 @@ interface TransactionFormProps {
 }
 
 export default function TransactionForm({ onTransactionAdded, selectedWalletId, defaultRecurring = false }: TransactionFormProps) {
+  // The form can be on screen twice (dashboard column + modal): ids must differ
+  const uid = useId();
   const [formData, setFormData] = useState({
     type: 'outcome' as 'income' | 'outcome',
     amount: '',
@@ -113,10 +116,10 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
 
         {/* Amount */}
         <div>
-          <label htmlFor="tx-amount" className="field-label">Montant</label>
+          <label htmlFor={`${uid}-amount`} className="field-label">Montant</label>
           <div className="relative">
             <input
-              id="tx-amount"
+              id={`${uid}-amount`}
               type="number"
               inputMode="decimal"
               step="0.01"
@@ -145,9 +148,9 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
 
         {/* Date */}
         <div>
-          <label htmlFor="tx-date" className="field-label">Date</label>
+          <label htmlFor={`${uid}-date`} className="field-label">Date</label>
           <input
-            id="tx-date"
+            id={`${uid}-date`}
             type="date"
             value={formData.date}
             onChange={(e) => setFormData({ ...formData, date: e.target.value })}
@@ -158,11 +161,11 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
 
         {/* Description */}
         <div>
-          <label htmlFor="tx-description" className="field-label">
+          <label htmlFor={`${uid}-description`} className="field-label">
             Description <span className="font-normal text-fg-subtle">(facultatif)</span>
           </label>
           <input
-            id="tx-description"
+            id={`${uid}-description`}
             type="text"
             value={formData.description}
             onChange={(e) => setFormData({ ...formData, description: e.target.value })}
@@ -189,9 +192,9 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
           {formData.is_recurring && (
             <div className="grid grid-cols-2 gap-3 border-t border-line bg-surface-2/60 px-3 py-3">
               <div>
-                <label htmlFor="tx-frequency" className="field-label text-xs">Fréquence</label>
+                <label htmlFor={`${uid}-frequency`} className="field-label text-xs">Fréquence</label>
                 <select
-                  id="tx-frequency"
+                  id={`${uid}-frequency`}
                   value={formData.recurrence_type}
                   onChange={(e) => setFormData({
                     ...formData,
@@ -210,9 +213,9 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
                 </select>
               </div>
               <div>
-                <label htmlFor="tx-end" className="field-label text-xs">Jusqu&apos;au</label>
+                <label htmlFor={`${uid}-end`} className="field-label text-xs">Jusqu&apos;au</label>
                 <input
-                  id="tx-end"
+                  id={`${uid}-end`}
                   type="date"
                   value={formData.recurrence_end_date}
                   onChange={(e) => setFormData({ ...formData, recurrence_end_date: e.target.value })}
@@ -231,12 +234,13 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
         </button>
       </form>
 
-      {/* Modal de gestion des catégories */}
-      {showCategoryManager && (
+      {/* Modal de gestion des catégories (in <body>: a sticky parent would keep it under the header) */}
+      {showCategoryManager && createPortal(
         <CategoryManager
           onClose={() => setShowCategoryManager(false)}
           initialType={formData.type}
-        />
+        />,
+        document.body
       )}
     </>
   );
