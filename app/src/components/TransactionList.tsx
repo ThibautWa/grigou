@@ -177,13 +177,15 @@ export default function TransactionList({
             groupByDay(sorted).map(({ key, day, items, net }) => (
               <tbody key={key} className="divide-y divide-line border-t border-line-strong first-of-type:border-t-0">
                 <tr className="bg-surface-2">
-                  <th scope="rowgroup" className="px-5 py-2 text-left text-xs font-semibold text-fg sm:whitespace-nowrap">{dayTitle(day)}</th>
-                  <td className="hidden md:table-cell" />
-                  <td className="hidden sm:table-cell" />
-                  <td className="amount whitespace-nowrap px-3 py-2 text-right text-xs text-fg-muted">
-                    {items.length > 1 && <><span className="sr-only">Total du jour : </span>{net >= 0 ? '+' : '−'}{formatEUR(Math.abs(net))}</>}
-                  </td>
-                  <td />
+                  {/* The day's total stays next to the date, out of the amount column: it is not a transaction */}
+                  <th scope="rowgroup" colSpan={5} className="px-5 py-2 text-left text-xs font-semibold text-fg">
+                    {dayTitle(day)}
+                    {items.length > 1 && (
+                      <span className="ml-2 inline-block whitespace-nowrap font-normal tabular-nums text-fg-subtle">
+                        total du jour {net >= 0 ? '+' : '−'}{formatEUR(Math.abs(net))}
+                      </span>
+                    )}
+                  </th>
                 </tr>
                 {items.map(renderRow)}
               </tbody>

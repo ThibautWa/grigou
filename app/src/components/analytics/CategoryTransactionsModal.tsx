@@ -110,12 +110,11 @@ export default function CategoryTransactionsModal({ title, color, type, categori
                     ) : (
                         groupByDay(rows).map(({ key, day, items }, i) => (
                             <section key={key} aria-label={dayTitle(day)}>
-                                <div className={`sticky top-0 z-10 flex items-baseline justify-between gap-3 border-b border-line bg-surface-2 px-5 py-2 text-xs font-semibold ${i > 0 ? 'border-t' : ''}`}>
+                                <div className={`sticky top-0 z-10 flex flex-wrap items-baseline gap-x-2 border-b border-line bg-surface-2 px-5 py-2 text-xs font-semibold ${i > 0 ? 'border-t' : ''}`}>
                                     <h3 className="text-fg">{dayTitle(day)}</h3>
                                     {items.length > 1 && (
-                                        <span className="tabular-nums text-fg-muted">
-                                            <span className="sr-only">Total du jour : </span>
-                                            {formatEUR(items.reduce((sum, t) => sum + Number(t.amount), 0))}
+                                        <span className="whitespace-nowrap font-normal tabular-nums text-fg-subtle">
+                                            total du jour {formatEUR(items.reduce((sum, t) => sum + Number(t.amount), 0))}
                                         </span>
                                     )}
                                 </div>
