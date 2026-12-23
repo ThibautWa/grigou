@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, format, subDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { ChevronDown, CircleStop, Loader2, Pencil, Plus, Repeat, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
+import { ChevronDown, CircleStop, Loader2, Pencil, Plus, Repeat, Trash2, TrendingUp, Wallet } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import WalletSelector from '@/components/WalletSelector';
 import WalletManager from '@/components/WalletManager';
 import StatsCard from '@/components/StatsCard';
 import TransactionForm from '@/components/TransactionForm';
+import Modal from '@/components/Modal';
 import EditTransactionModal from '@/components/EditTransactionModal';
 import UpcomingRecurring from '@/components/recurring/UpcomingRecurring';
 import { CategoryLabel } from '@/components/sortable';
@@ -102,28 +103,6 @@ function lastBefore(r: Recurring, date: Date): Date | null {
   let prev = d;
   while (d < date) { prev = d; d = nextOccurrence(d, r.type); }
   return prev;
-}
-
-// ------------------------------------------------------------------
-// Modal shell
-// ------------------------------------------------------------------
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
-    <div className="modal-backdrop z-50" onClick={onClose}>
-      <div className="modal-panel w-full max-w-md" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <h2 className="text-lg font-semibold text-fg">{title}</h2>
-          <button onClick={onClose} className="btn-icon" aria-label="Fermer"><X className="h-4 w-4" /></button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
 }
 
 function ChangeAmountModal({ s, onClose, onDone }: { s: Series; onClose: () => void; onDone: () => void }) {

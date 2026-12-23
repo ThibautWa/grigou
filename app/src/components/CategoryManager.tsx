@@ -237,11 +237,7 @@ export default function CategoryManager({
         onCategoriesChanged?.();
 
         // Rafraîchir le sélecteur de catégories
-        // @ts-ignore
-        if (window.refreshCategorySelector) {
-          // @ts-ignore
-          window.refreshCategorySelector();
-        }
+        window.dispatchEvent(new Event('categories-changed'));
       } else {
         const errorData = await response.json();
         setError(errorData.error || 'Erreur lors de la création');
@@ -274,11 +270,7 @@ export default function CategoryManager({
         setTimeout(() => setSuccess(''), 3000);
         onCategoriesChanged?.();
 
-        // @ts-ignore
-        if (window.refreshCategorySelector) {
-          // @ts-ignore
-          window.refreshCategorySelector();
-        }
+        window.dispatchEvent(new Event('categories-changed'));
       } else {
         const errorData = await response.json();
         setError(errorData.error || 'Erreur lors de la mise à jour');
@@ -309,11 +301,7 @@ export default function CategoryManager({
         setTimeout(() => setSuccess(''), 3000);
         onCategoriesChanged?.();
 
-        // @ts-ignore
-        if (window.refreshCategorySelector) {
-          // @ts-ignore
-          window.refreshCategorySelector();
-        }
+        window.dispatchEvent(new Event('categories-changed'));
       } else {
         const errorData = await response.json();
         setError(errorData.error || 'Erreur lors de la suppression');

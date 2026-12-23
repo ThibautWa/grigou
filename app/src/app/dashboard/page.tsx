@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { format, addMonths, startOfMonth, endOfMonth, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import {
@@ -8,6 +8,7 @@ import {
   Clock, Loader2, Plus, TrendingDown, TrendingUp, Wallet as WalletIcon,
 } from 'lucide-react';
 import TransactionForm from '@/components/TransactionForm';
+import Modal from '@/components/Modal';
 import TransactionList, { Transaction } from '@/components/TransactionList';
 import StatsCard from '@/components/StatsCard';
 import WalletSelector from '@/components/WalletSelector';
@@ -204,6 +205,24 @@ export default function Home() {
   const [showWalletManager, setShowWalletManager] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>('current');
+
+  // "+" button: shown while the form is off screen (it comes after the whole list on phones)
+  const [formHidden, setFormHidden] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const closeAddModal = useCallback(() => setShowAddModal(false), []);
+  const formRef = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    // Margins: the sticky header at the top, the button itself at the bottom
+    const observer = new IntersectionObserver(
+      ([entry]) => setFormHidden(!entry.isIntersecting),
+      { rootMargin: '-100px 0px -80px 0px' }
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      setFormHidden(false);
+    };
+  }, []);
 
   const [dateRange, setDateRange] = useState({
     start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
@@ -640,12 +659,17 @@ export default function Home() {
                 </section>
 
                 {viewMode === 'current' && (
-                  <div className="min-w-0 space-y-6">
-                    <section className="card" aria-labelledby="new-tx-title">
-                      <div className="card-header">
+                  <div className="min-w-0 space-y-6 lg:self-stretch">
+                    {/* Follows the scroll on large screens; the next block slides under it */}
+                    <section
+                      ref={formRef}
+                      className="card lg:sticky lg:top-[3.75rem] lg:z-10 lg:max-h-[calc(100dvh-4.25rem)] lg:overflow-y-auto"
+                      aria-labelledby="new-tx-title"
+                    >
+                      <div className="card-header lg:py-3">
                         <h2 id="new-tx-title" className="card-title">Nouvelle transaction</h2>
                       </div>
-                      <div className="p-5">
+                      <div className="p-5 lg:py-4">
                         <TransactionForm onTransactionAdded={handleTransactionAdded} selectedWalletId={selectedWalletId} />
                       </div>
                     </section>
@@ -657,6 +681,32 @@ export default function Home() {
           </>
         )}
       </main>
+
+      {formHidden && !showAddModal && (
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="fixed bottom-5 right-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-fg shadow-lg transition-colors hover:bg-accent-hover md:right-6"
+          aria-label="Ajouter une transaction"
+          title="Ajouter une transaction"
+        >
+          <Plus className="h-6 w-6" aria-hidden />
+        </button>
+      )}
+
+      {showAddModal && (
+        <Modal title="Nouvelle transaction" onClose={closeAddModal}>
+          <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto p-5">
+            <TransactionForm
+              selectedWalletId={selectedWalletId}
+              onTransactionAdded={() => {
+                closeAddModal();
+                handleTransactionAdded();
+              }}
+            />
+          </div>
+        </Modal>
+      )}
 
       {walletManager}
     </div>
