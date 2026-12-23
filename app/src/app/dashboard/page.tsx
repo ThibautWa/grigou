@@ -418,7 +418,7 @@ export default function Home() {
   const walletManager = showWalletManager && (
     <WalletManager
       onClose={() => setShowWalletManager(false)}
-      onWalletCreated={() => {
+      onWalletsChanged={() => {
         // @ts-ignore
         if (window.refreshWalletSelector) window.refreshWalletSelector();
       }}

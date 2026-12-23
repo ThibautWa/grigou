@@ -10,10 +10,11 @@ import WalletShareModal from '@/components/WalletShareModal';
 
 interface WalletManagerProps {
     onClose: () => void;
-    onWalletCreated?: () => void;
+    /** Appelé après toute création, modification, archivage ou suppression */
+    onWalletsChanged?: () => void;
 }
 
-export default function WalletManager({ onClose, onWalletCreated }: WalletManagerProps) {
+export default function WalletManager({ onClose, onWalletsChanged }: WalletManagerProps) {
     const [wallets, setWallets] = useState<WalletWithStats[]>([]);
     const [loading, setLoading] = useState(true);
     const [showCreateForm, setShowCreateForm] = useState(false);
@@ -74,7 +75,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                 setShowCreateForm(false);
                 setWalletLimitError(null);
                 setFormData({ name: '', description: '', initial_balance: '0' });
-                onWalletCreated?.();
+                onWalletsChanged?.();
             } else {
                 const error = await response.json();
                 if (error.code === 'WALLET_LIMIT_REACHED') {
@@ -101,6 +102,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
             if (response.ok) {
                 await fetchWallets();
                 setEditingWallet(null);
+                onWalletsChanged?.();
             } else {
                 const error = await response.json();
                 alert(`Erreur: ${error.error}`);
@@ -134,11 +136,12 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
 
     const handleDuplicated = async () => {
         await fetchWallets();
-        onWalletCreated?.();
+        onWalletsChanged?.();
     };
 
     const handleDeleted = async () => {
         await fetchWallets();
+        onWalletsChanged?.();
     };
 
     const formatCurrency = (amount: number) => {
@@ -330,7 +333,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                         </div>
                                     ) : (
                                         // View mode
-                                        <div className="flex items-start justify-between">
+                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                             <div className="flex-1">
                                                 <div className="flex items-center gap-2 flex-wrap">
                                                     <h3 className="text-lg font-semibold text-fg">{wallet.name}</h3>
@@ -364,12 +367,12 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                 </div>
                                             </div>
 
-                                            <div className="flex gap-1 ml-4">
+                                            <div className="-mx-2 flex sm:mx-0 sm:ml-4 sm:gap-1">
                                                 {/* Bouton de partage - seulement pour les propriétaires */}
                                                 {(!(wallet as any).permission || (wallet as any).permission === 'owner') && (
                                                     <button
                                                         onClick={() => handleShare(wallet)}
-                                                        className="p-2 text-fg-muted hover:text-positive hover:bg-positive/10 rounded transition-colors"
+                                                        className="p-3 sm:p-2 text-fg-muted hover:text-positive hover:bg-positive/10 rounded transition-colors"
                                                         title="Partager ce portefeuille"
                                                     >
                                                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -381,7 +384,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                 {/* Duplicate button */}
                                                 <button
                                                     onClick={() => handleDuplicate(wallet)}
-                                                    className="p-2 text-fg-muted hover:text-info hover:bg-info/10 rounded transition-colors"
+                                                    className="p-3 sm:p-2 text-fg-muted hover:text-info hover:bg-info/10 rounded transition-colors"
                                                     title="Dupliquer ce portefeuille"
                                                 >
                                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -392,7 +395,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                 {!wallet.is_default && !wallet.archived && (!(wallet as any).permission || (wallet as any).permission === 'owner') && (
                                                     <button
                                                         onClick={() => handleSetDefault(wallet.id)}
-                                                        className="p-2 text-fg-muted hover:text-accent-hover hover:bg-accent/10 rounded transition-colors"
+                                                        className="p-3 sm:p-2 text-fg-muted hover:text-accent-hover hover:bg-accent/10 rounded transition-colors"
                                                         title="Définir comme portefeuille par défaut"
                                                     >
                                                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -404,7 +407,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                 {(!(wallet as any).permission || (wallet as any).permission === 'owner' || (wallet as any).permission === 'admin') && (
                                                     <button
                                                         onClick={() => setEditingWallet(wallet)}
-                                                        className="p-2 text-fg-muted hover:text-accent-hover hover:bg-accent/10 rounded transition-colors"
+                                                        className="p-3 sm:p-2 text-fg-muted hover:text-accent-hover hover:bg-accent/10 rounded transition-colors"
                                                         title="Renommer"
                                                     >
                                                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -416,7 +419,7 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                 {(!(wallet as any).permission || (wallet as any).permission === 'owner' || (wallet as any).permission === 'admin') && (
                                                     <button
                                                         onClick={() => handleUpdate(wallet.id, { archived: !wallet.archived })}
-                                                        className="p-2 text-fg-muted hover:text-warning hover:bg-warning/10 rounded transition-colors"
+                                                        className="p-3 sm:p-2 text-fg-muted hover:text-warning hover:bg-warning/10 rounded transition-colors"
                                                         title={wallet.archived ? 'Désarchiver' : 'Archiver'}
                                                     >
                                                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -425,11 +428,15 @@ export default function WalletManager({ onClose, onWalletCreated }: WalletManage
                                                     </button>
                                                 )}
 
-                                                {!wallet.is_default && (!(wallet as any).permission || (wallet as any).permission === 'owner') && (
+                                                {(!(wallet as any).permission || (wallet as any).permission === 'owner') && (
                                                     <button
                                                         onClick={() => handleDelete(wallet)}
-                                                        className="p-2 text-fg-muted hover:text-negative hover:bg-negative/10 rounded transition-colors"
-                                                        title="Supprimer"
+                                                        className={`p-3 sm:p-2 rounded transition-colors ${wallet.is_default
+                                                            ? 'text-fg-subtle opacity-40'
+                                                            : 'text-fg-muted hover:text-negative hover:bg-negative/10'}`}
+                                                        title={wallet.is_default
+                                                            ? 'Le portefeuille par défaut ne peut pas être supprimé'
+                                                            : 'Supprimer'}
                                                     >
                                                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

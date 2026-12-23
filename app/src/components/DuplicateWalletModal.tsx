@@ -59,7 +59,7 @@ export default function DuplicateWalletModal({
 
     return (
         <div className="modal-backdrop">
-            <div className="modal-panel max-w-md w-full">
+            <div className="modal-panel max-h-full max-w-md w-full overflow-y-auto">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-line flex items-center justify-between">
                     <h2 className="text-lg font-semibold text-fg">
