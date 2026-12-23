@@ -56,8 +56,8 @@ export default function UpcomingRecurring({ walletId, transactions, days = 10, r
   const total = upcoming?.reduce((sum, { t }) => sum + (t.type === 'income' ? 1 : -1) * Number(t.amount), 0) ?? 0;
 
   return (
-    <section className="card" aria-labelledby="upcoming-title">
-      <div className="card-header">
+    <section className="card flex flex-col overflow-hidden" aria-labelledby="upcoming-title">
+      <div className="card-header shrink-0 lg:py-3">
         <h2 id="upcoming-title" className="card-title inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4 text-fg-subtle" aria-hidden />
           Prochaines échéances
@@ -72,7 +72,7 @@ export default function UpcomingRecurring({ walletId, transactions, days = 10, r
       ) : upcoming.length === 0 ? (
         <p className="px-5 py-6 text-sm text-fg-muted">Rien de prévu sur les {days} prochains jours.</p>
       ) : (
-        <ul className="divide-y divide-line text-sm">
+        <ul className="min-h-0 divide-y divide-line overflow-y-auto text-sm">
           {upcoming.map(({ t, date }) => (
             <li key={`${t.id}-${date.getTime()}`} className="flex items-baseline justify-between gap-3 px-5 py-2.5">
               <span className="min-w-0">
@@ -87,20 +87,21 @@ export default function UpcomingRecurring({ walletId, transactions, days = 10, r
         </ul>
       )}
 
-      {upcoming && upcoming.length > 0 && (
-        <div className="flex items-center justify-between border-t border-line px-5 py-3 text-sm">
-          <span className="text-fg-muted">Total</span>
-          <span className={`amount font-semibold ${total >= 0 ? 'text-positive' : 'text-fg'}`}>
-            {total >= 0 ? '+' : '−'}{formatEUR(Math.abs(total))}
-          </span>
-        </div>
-      )}
-
-      {showLink && (
-        <div className="border-t border-line px-5 py-3">
-          <Link href="/recurrences" className="text-sm font-medium text-accent hover:underline">
-            Gérer les récurrences
-          </Link>
+      {(showLink || !!upcoming?.length) && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-3 text-sm lg:py-2.5">
+          {showLink && (
+            <Link href="/recurrences" className="font-medium text-accent hover:underline">
+              Gérer les récurrences
+            </Link>
+          )}
+          {!!upcoming?.length && (
+            <span className={`flex gap-2 ${showLink ? '' : 'w-full justify-between'}`}>
+              <span className="text-fg-muted">Total</span>
+              <span className={`amount font-semibold ${total >= 0 ? 'text-positive' : 'text-fg'}`}>
+                {total >= 0 ? '+' : '−'}{formatEUR(Math.abs(total))}
+              </span>
+            </span>
+          )}
         </div>
       )}
     </section>
