@@ -158,32 +158,33 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
           />
         </div>
 
-        {/* Date */}
-        <div>
-          <label htmlFor={`${uid}-date`} className="field-label">Date</label>
-          <input
-            id={`${uid}-date`}
-            type="date"
-            value={formData.date}
-            onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-            className="field"
-            required
-          />
-        </div>
+        {/* Date + description: side by side on large screens to keep the form short */}
+        <div className="space-y-4 lg:grid lg:grid-cols-[8.75rem_minmax(0,1fr)] lg:gap-3 lg:space-y-0">
+          <div>
+            <label htmlFor={`${uid}-date`} className="field-label">Date</label>
+            <input
+              id={`${uid}-date`}
+              type="date"
+              value={formData.date}
+              onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+              className="field"
+              required
+            />
+          </div>
 
-        {/* Description */}
-        <div>
-          <label htmlFor={`${uid}-description`} className="field-label">
-            Description <span className="font-normal text-fg-subtle">(facultatif)</span>
-          </label>
-          <input
-            id={`${uid}-description`}
-            type="text"
-            value={formData.description}
-            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-            className="field"
-            placeholder="Courses, loyer, prime…"
-          />
+          <div>
+            <label htmlFor={`${uid}-description`} className="field-label">
+              Description <span className="font-normal text-fg-subtle">(facultatif)</span>
+            </label>
+            <input
+              id={`${uid}-description`}
+              type="text"
+              value={formData.description}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              className="field"
+              placeholder="Courses, loyer, prime…"
+            />
+          </div>
         </div>
 
         {/* Recurrence */}

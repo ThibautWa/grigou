@@ -119,10 +119,16 @@ jobs:
               echo "Building the new image (site still online)..."
               $COMPOSE build app
 
-              # Database changes the new version needs. The file only adds things and
-              # can be run again; an error stops here, with the old version still online.
-              docker exec -i grigou_db psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < app/migrations/011_month_start.sql
-              echo "Migration 011 OK"
+              # Database migrations, before the new code starts. Files 010 and later run on
+              # every deploy: they must be idempotent (IF NOT EXISTS...). Older ones are
+              # already in the production schema and are not replayed.
+              for f in app/migrations/*.sql; do
+                n=$(basename "$f" | cut -c1-3)
+                [ "$((10#$n))" -ge 10 ] || continue
+                echo "Migration: $f"
+                docker exec -i grigou_db psql -v ON_ERROR_STOP=1 --single-transaction -q \
+                  -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$f"
+              done
 
               # Recreates only the containers whose image or config changed (here: the app);
               # the database and nginx keep running.

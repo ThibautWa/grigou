@@ -104,21 +104,12 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     }
-    // Vérifier l'authentification
-    try {
-      userId = await requireUserId();
-    } catch (error) {
-      return NextResponse.json(
-        { error: 'Non autorisé' },
-        { status: 401 }
-      );
-    }
 
     const body: CreateWalletDto = await request.json();
 
     if (!body.name || body.name.trim() === '') {
       return NextResponse.json(
-        { error: 'Wallet name is required' },
+        { error: 'Le nom du portefeuille est obligatoire' },
         { status: 400 }
       );
     }
@@ -153,7 +144,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Error creating wallet:', error);
     return NextResponse.json(
-      { error: 'Failed to create wallet' },
+      { error: 'Impossible de créer le portefeuille' },
       { status: 500 }
     );
   }

@@ -93,7 +93,7 @@ export default function DeleteWalletModal({
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
         >
-            <div className="modal-panel max-w-lg w-full">
+            <div className="modal-panel max-h-full max-w-lg w-full overflow-y-auto">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-line flex items-center justify-between">
                     <h2 className="text-lg font-semibold text-fg flex items-center gap-2">
@@ -114,7 +114,7 @@ export default function DeleteWalletModal({
                 </div>
 
                 {/* Content */}
-                <div className="p-6">
+                <div className="p-4 sm:p-6">
                     {error && (
                         <div className="mb-4 bg-negative/10 border border-negative/30 text-negative px-4 py-3 rounded">
                             {error}

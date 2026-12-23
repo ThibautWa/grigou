@@ -406,7 +406,9 @@ CREATE TABLE public.users (
     last_login_at timestamp without time zone,
     is_active boolean DEFAULT true,
     failed_login_attempts integer DEFAULT 0,
-    locked_until timestamp without time zone
+    locked_until timestamp without time zone,
+    role character varying(20) DEFAULT 'standard'::character varying NOT NULL,
+    CONSTRAINT users_role_check CHECK (((role)::text = ANY ((ARRAY['standard'::character varying, 'premium'::character varying, 'admin'::character varying])::text[])))
 );
 
 
@@ -860,6 +862,13 @@ CREATE INDEX idx_users_email ON public.users USING btree (email);
 --
 
 CREATE INDEX idx_users_is_active ON public.users USING btree (is_active);
+
+
+--
+-- Name: idx_users_role; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_users_role ON public.users USING btree (role);
 
 
 --

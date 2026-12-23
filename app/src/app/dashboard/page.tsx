@@ -431,7 +431,7 @@ export default function Home() {
   const walletManager = showWalletManager && (
     <WalletManager
       onClose={() => setShowWalletManager(false)}
-      onWalletCreated={() => {
+      onWalletsChanged={() => {
         // @ts-ignore
         if (window.refreshWalletSelector) window.refreshWalletSelector();
       }}
@@ -679,11 +679,10 @@ export default function Home() {
                 </section>
 
                 {viewMode === 'current' && (
-                  <div className="min-w-0 space-y-6 lg:self-stretch">
-                    {/* Follows the scroll on large screens; the next block slides under it */}
+                  <div className="follow-column min-w-0">
                     <section
                       ref={formRef}
-                      className="card lg:sticky lg:top-[3.75rem] lg:z-10 lg:max-h-[calc(100dvh-4.25rem)] lg:overflow-y-auto"
+                      className="card"
                       aria-labelledby="new-tx-title"
                     >
                       <div className="card-header lg:py-3">

@@ -136,6 +136,28 @@
         @apply font-semibold tracking-tight;
     }
 
+    /* Side column that follows the scroll as one block: the first card keeps its
+       height, the last one takes what is left and scrolls inside. Only where both
+       fit; elsewhere the column scrolls away and the "+" button takes over. */
+    .follow-column > :last-child {
+        @apply mt-6;
+    }
+
+    @media (min-width: 1024px) and (min-height: 740px) {
+        .follow-column {
+            @apply sticky top-[3.75rem] flex flex-col;
+            max-height: calc(100dvh - 4.5rem);
+        }
+
+        .follow-column > :first-child {
+            @apply relative z-10 shrink-0; /* its category list opens over the next card */
+        }
+
+        .follow-column > :last-child {
+            @apply mt-4 min-h-0;
+        }
+    }
+
     /* Buttons */
     .btn {
         @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
