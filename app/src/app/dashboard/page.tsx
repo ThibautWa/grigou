@@ -19,6 +19,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import UpcomingRecurring from '@/components/recurring/UpcomingRecurring';
 import { useWallet } from '@/hooks/useWallet';
 import { formatEUR } from '@/lib/format';
+import { groupByDay } from '@/lib/days';
 import { CategoryLabel, SortHeader, useTransactionSort } from '@/components/sortable';
 
 interface PredictedTransaction {
@@ -74,6 +75,8 @@ interface CalcDetailProps {
 const DetailList = ({ items, sign, empty }: { items: Transaction[]; sign: '+' | '−'; empty: string }) => {
   const { sorted, sort, toggle } = useTransactionSort(items, { key: 'date', dir: 'asc' });
   if (items.length === 0) return <p className="py-1 text-fg-subtle">{empty}</p>;
+  // In date order, one block per day: the date is written once, on its first line
+  const blocks = sort.key === 'date' ? groupByDay(sorted) : [{ key: 'all', items: sorted }];
   return (
     <table className="w-full table-fixed">
       <thead>
@@ -84,20 +87,24 @@ const DetailList = ({ items, sign, empty }: { items: Transaction[]; sign: '+' | 
           <SortHeader label="Montant" column="amount" sort={sort} onSort={toggle} align="right" className="w-24 pb-1.5 pl-3" />
         </tr>
       </thead>
-      <tbody>
-        {sorted.map((t, i) => (
-          <tr key={t.id ?? i}>
-            <td className="amount py-1 align-baseline text-fg-subtle">{format(new Date(t.date), 'dd/MM', { locale: fr })}</td>
-            <td className="truncate py-1 align-baseline text-fg-muted">
-              {t.description || <span className="italic text-fg-subtle">Sans description</span>}
-            </td>
-            <td className="hidden py-1 pl-3 align-baseline sm:table-cell"><CategoryLabel t={t} className="max-w-full" /></td>
-            <td className={`amount whitespace-nowrap py-1 pl-3 text-right align-baseline ${sign === '+' ? 'text-positive' : 'text-negative'}`}>
-              {sign}{formatEUR(t.amount)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
+      {blocks.map((block) => (
+        <tbody key={block.key} className="border-t border-line">
+          {block.items.map((t, i) => (
+            <tr key={t.id ?? i}>
+              <td className="amount py-1 align-baseline text-fg-subtle">
+                <span className={sort.key === 'date' && i > 0 ? 'sr-only' : ''}>{format(new Date(t.date), 'dd/MM', { locale: fr })}</span>
+              </td>
+              <td className="truncate py-1 align-baseline text-fg-muted">
+                {t.description || <span className="italic text-fg-subtle">Sans description</span>}
+              </td>
+              <td className="hidden py-1 pl-3 align-baseline sm:table-cell"><CategoryLabel t={t} className="max-w-full" /></td>
+              <td className={`amount whitespace-nowrap py-1 pl-3 text-right align-baseline ${sign === '+' ? 'text-positive' : 'text-negative'}`}>
+                {sign}{formatEUR(t.amount)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
     </table>
   );
 };
@@ -495,7 +502,7 @@ export default function Home() {
 
           <div className="flex flex-wrap items-center gap-3">
             {viewMode === 'period' && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* The range can't be inverted: moving one bound past the other moves it too (any date, past or future) */}
                 <input
                   type="date"

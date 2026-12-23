@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from 'react';
 import { X, Repeat } from 'lucide-react';
 import { formatEUR } from '@/lib/format';
+import { dayTitle, groupByDay } from '@/lib/days';
 import { RECURRENCE_LABELS, type RecurrenceType } from '@/lib/recurrence';
 
 export interface CategoryTransaction {
@@ -107,43 +108,55 @@ export default function CategoryTransactionsModal({ title, color, type, categori
                     {rows.length === 0 ? (
                         <p className="px-5 py-10 text-center text-sm text-fg-muted">Aucune transaction sur cette période.</p>
                     ) : (
-                        <ul className="divide-y divide-line">
-                            {rows.map((t) => {
-                                const rec = t.is_recurring && t.recurrence_type
-                                    ? RECURRENCE_LABELS[t.recurrence_type as RecurrenceType] ?? t.recurrence_type
-                                    : null;
-                                return (
-                                    <li key={t.id} className="flex items-start gap-3 px-5 py-3">
-                                        <div className="w-24 flex-shrink-0 pt-0.5 text-xs text-fg-muted">{frDay(t.day)}</div>
-                                        <div className="min-w-0 flex-1">
-                                            <p className="break-words text-sm text-fg">
-                                                {t.description?.trim() || <span className="italic text-fg-muted">Sans description</span>}
-                                            </p>
-                                            {(showCategory || rec) && (
-                                                <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
-                                                    {showCategory && (
-                                                        <span className="inline-flex items-center gap-1">
-                                                            {t.category_icon && <span aria-hidden>{t.category_icon}</span>}
-                                                            {txCategory(t)}
-                                                        </span>
+                        groupByDay(rows).map(({ key, day, items }, i) => (
+                            <section key={key} aria-label={dayTitle(day)}>
+                                <div className={`sticky top-0 z-10 flex items-baseline justify-between gap-3 border-b border-line bg-surface-2 px-5 py-2 text-xs font-semibold ${i > 0 ? 'border-t' : ''}`}>
+                                    <h3 className="text-fg">{dayTitle(day)}</h3>
+                                    {items.length > 1 && (
+                                        <span className="tabular-nums text-fg-muted">
+                                            <span className="sr-only">Total du jour : </span>
+                                            {formatEUR(items.reduce((sum, t) => sum + Number(t.amount), 0))}
+                                        </span>
+                                    )}
+                                </div>
+                                <ul className="divide-y divide-line">
+                                    {items.map((t) => {
+                                        const rec = t.is_recurring && t.recurrence_type
+                                            ? RECURRENCE_LABELS[t.recurrence_type as RecurrenceType] ?? t.recurrence_type
+                                            : null;
+                                        return (
+                                            <li key={t.id} className="flex items-start gap-3 px-5 py-3">
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="break-words text-sm text-fg">
+                                                        {t.description?.trim() || <span className="italic text-fg-muted">Sans description</span>}
+                                                    </p>
+                                                    {(showCategory || rec) && (
+                                                        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+                                                            {showCategory && (
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    {t.category_icon && <span aria-hidden>{t.category_icon}</span>}
+                                                                    {txCategory(t)}
+                                                                </span>
+                                                            )}
+                                                            {rec && (
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    <Repeat className="h-3 w-3" aria-hidden />
+                                                                    {rec}
+                                                                    {t.recurrence_end_date && ` jusqu'au ${frDay(txDay(t.recurrence_end_date))}`}
+                                                                </span>
+                                                            )}
+                                                        </p>
                                                     )}
-                                                    {rec && (
-                                                        <span className="inline-flex items-center gap-1">
-                                                            <Repeat className="h-3 w-3" aria-hidden />
-                                                            {rec}
-                                                            {t.recurrence_end_date && ` jusqu'au ${frDay(txDay(t.recurrence_end_date))}`}
-                                                        </span>
-                                                    )}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className={`flex-shrink-0 text-sm font-semibold tabular-nums ${type === 'outcome' ? 'text-negative' : 'text-positive'}`}>
-                                            {formatEUR(t.amount)}
-                                        </div>
-                                    </li>
-                                );
-                            })}
-                        </ul>
+                                                </div>
+                                                <div className={`flex-shrink-0 text-sm font-semibold tabular-nums ${type === 'outcome' ? 'text-negative' : 'text-positive'}`}>
+                                                    {formatEUR(t.amount)}
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </section>
+                        ))
                     )}
                 </div>
             </div>
