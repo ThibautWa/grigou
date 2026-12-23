@@ -6,6 +6,8 @@ import { AlertCircle, ArrowDownRight, ArrowUpRight, Loader2, Plus } from 'lucide
 import { format } from 'date-fns';
 import CategorySelector from './CategorySelector';
 import CategoryManager from './CategoryManager';
+import { MonthLabelField } from './MonthStart';
+import { setMonthLabel } from '@/hooks/useMonthStart';
 
 interface TransactionFormProps {
   onTransactionAdded: () => void;
@@ -27,6 +29,10 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
     recurrence_type: 'monthly' as 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'yearly',
     recurrence_end_date: '',
   });
+
+  // « Début de mois »: only for an income, one-off or monthly
+  const [opensMonth, setOpensMonth] = useState(false);
+  const canOpenMonth = formData.type === 'income' && (!formData.is_recurring || formData.recurrence_type === 'monthly');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -62,6 +68,12 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
         const errorData = await response.json();
         throw new Error(errorData.error || 'Erreur lors de la création de la transaction');
       }
+
+      if (opensMonth && canOpenMonth) {
+        // The transaction is saved: a refused label must not make the user add it twice
+        await setMonthLabel((await response.json()).id, true).catch((err: Error) => alert(`Transaction ajoutée, mais sans le label « Début de mois ». ${err.message}`));
+      }
+      setOpensMonth(false);
 
       // Réinitialiser le formulaire
       setFormData({
@@ -228,6 +240,12 @@ export default function TransactionForm({ onTransactionAdded, selectedWalletId, 
             </div>
           )}
         </div>
+
+        {canOpenMonth && (
+          <div className="rounded-lg border border-line px-3 py-2">
+            <MonthLabelField checked={opensMonth} onChange={setOpensMonth} recurring={formData.is_recurring} />
+          </div>
+        )}
 
         <button type="submit" disabled={loading} className="btn-primary w-full">
           {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}

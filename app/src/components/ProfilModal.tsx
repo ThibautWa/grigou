@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import { MonthDayField } from './MonthStart';
+import { saveMonthStart, useMonthStart } from '@/hooks/useMonthStart';
 
 interface ProfileModalProps {
     onClose: () => void;
@@ -18,6 +20,11 @@ export default function ProfileModal({ onClose, onUpdated }: ProfileModalProps) 
         lastName: '',
         email: '',
     });
+    // First day of the user's months: null until changed
+    const { months } = useMonthStart();
+    const [monthDay, setMonthDay] = useState<number | null>(null);
+    const monthDayChanged = !!months && monthDay !== null && monthDay !== months.day;
+
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -84,6 +91,8 @@ export default function ProfileModal({ onClose, onUpdated }: ProfileModalProps) 
                 throw new Error(data.error || 'Erreur lors de la mise à jour');
             }
 
+            if (monthDayChanged) await saveMonthStart('PATCH', { day: monthDay });
+
             setSuccess('Profil mis à jour avec succès');
 
             // CORRECTION : Mettre à jour la session NextAuth avec les nouvelles données
@@ -117,12 +126,13 @@ export default function ProfileModal({ onClose, onUpdated }: ProfileModalProps) 
     const hasChanges = session?.user && (
         formData.firstName !== session.user.firstName ||
         formData.lastName !== session.user.lastName ||
-        formData.email !== session.user.email
+        formData.email !== session.user.email ||
+        monthDayChanged
     );
 
     return (
         <div className="modal-backdrop">
-            <div className="modal-panel max-w-md w-full">
+            <div className="modal-panel max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-line flex items-center justify-between">
                     <h2 className="text-lg font-semibold text-fg flex items-center gap-2">
@@ -218,6 +228,13 @@ export default function ProfileModal({ onClose, onUpdated }: ProfileModalProps) 
                                 Si vous changez votre email, vous devrez l'utiliser pour vous reconnecter.
                             </p>
                         </div>
+
+                        {/* Début de mois */}
+                        {months && (
+                            <div className="border-t border-line pt-4">
+                                <MonthDayField id="profile-month-day" value={monthDay ?? months.day} onChange={setMonthDay} payName={monthDayChanged ? null : months.recurring?.description} />
+                            </div>
+                        )}
 
                         {/* Informations supplémentaires */}
                         <div className="pt-4 border-t border-line">

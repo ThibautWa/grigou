@@ -5,6 +5,10 @@ import { RefreshCw, Loader2, ChevronUp, ChevronDown } from 'lucide-react';
 import AppHeader from '@/components/layout/AppHeader';
 import CategoryTransactionsModal, { type CategoryTransaction } from '@/components/analytics/CategoryTransactionsModal';
 import { useThemeColors } from '@/components/theme/ThemeProvider';
+import { format } from 'date-fns';
+import { useMonthStart } from '@/hooks/useMonthStart';
+import { DEFAULT_MONTHS, monthKeyOf, monthRange, shiftKey } from '@/lib/period';
+import { toDay } from '@/lib/recurrence';
 import {
     BarChart, Bar,
     LineChart, Line,
@@ -18,6 +22,8 @@ import {
 
 interface MonthlyData {
     month: string;
+    /** Full label ("20 déc. – 19 janv."), for the tooltips. */
+    range?: string;
     monthKey: string;
     income: number;
     outcome: number;
@@ -52,6 +58,7 @@ interface Summary {
 
 interface WeeklyData {
     month: string;
+    range?: string;
     monthKey: string;
     cumulative: number;
     balance: number;
@@ -70,6 +77,9 @@ interface AnalyticsData {
     monthly: MonthlyData[];
     weekly: WeeklyData[];
     categoryBreakdown: { outcome: CategoryData[]; income: CategoryData[] };
+    /** Same, for the current month only. */
+    categoryBreakdownMonth: { outcome: CategoryData[]; income: CategoryData[] };
+    currentMonth: { key: string; start: string; end: string; label: string };
     monthVsAverage?: { pastMonths: number; categories: MonthVsAverageRow[] };
     period?: { from: string; to: string; fromDate?: string; toDate?: string; months: number; historyMonths: number };
     summary: Summary;
@@ -147,34 +157,28 @@ const PERIOD_OPTIONS: { value: PeriodPreset; label: string }[] = [
 
 const FORECAST_OPTIONS = [0, 3, 6, 12] as const;
 
-const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-const addMonthsYm = (n: number) => { const d = new Date(); return ym(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
-const ymd = (d: Date) => `${ym(d)}-${String(d.getDate()).padStart(2, '0')}`;
-/** First day of the month `n` months from now, as 'yyyy-MM-dd'. */
-const monthStartYmd = (n: number) => `${addMonthsYm(n)}-01`;
-/** Last day of the month `n` months from now, as 'yyyy-MM-dd'. */
-const monthEndYmd = (n: number) => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() + n + 1, 0)); };
+const ymd = (d: Date) => format(d, 'yyyy-MM-dd');
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_RE = /^\d{4}-\d{2}$/;
 /** 'yyyy-MM-dd' → 'dd/MM/yyyy' */
 const frDate = (s: string) => s.split('-').reverse().join('/');
 
-/** Query string for /api/analytics from the period controls. */
-function periodQuery(preset: PeriodPreset, forecast: number, customFrom: string, customTo: string): string {
-    const to = addMonthsYm(forecast);
-    const year = new Date().getFullYear();
+/** Query string for /api/analytics from the period controls ('yyyy-MM' = one of the user's months). */
+function periodQuery(preset: PeriodPreset, forecast: number, customFrom: string, customTo: string, currentKey: string): string {
+    const to = shiftKey(currentKey, forecast);
+    const year = Number(currentKey.slice(0, 4));
     switch (preset) {
         case 'ytd': return `from=${year}-01&to=${to}`;
         case 'last-year': return `from=${year - 1}-01&to=${year - 1}-12`;
         case 'all': return `from=all&to=${to}`;
         case 'custom': return `from=${customFrom}&to=${customTo}`;
-        default: return `from=${addMonthsYm(1 - parseInt(preset))}&to=${to}`;
+        default: return `from=${shiftKey(currentKey, 1 - parseInt(preset))}&to=${to}`;
     }
 }
 
 /** Remembered period controls (per browser; harmless if storage is unavailable). */
 const PERIOD_STORAGE_KEY = 'grigou.analytics.period';
-function loadPeriod(): { preset: PeriodPreset; forecast: number; from: string; to: string } | null {
+function loadPeriod(): { preset: PeriodPreset; forecast: number; from: string | null; to: string | null } | null {
     try {
         const raw = window.localStorage.getItem(PERIOD_STORAGE_KEY);
         return raw ? JSON.parse(raw) : null;
@@ -310,7 +314,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
             boxShadow: 'var(--shadow-pop)',
             fontSize: '0.8125rem',
         }}>
-            <p style={{ color: GD.text, fontWeight: 600, marginBottom: 6 }}>{label}</p>
+            <p style={{ color: GD.text, fontWeight: 600, marginBottom: 6 }}>{payload[0].payload?.range ?? label}</p>
             {payload.map((p: any, i: number) => (
                 <p key={i} style={{ color: p.color, margin: '2px 0' }}>
                     {p.name} : <span style={{ fontWeight: 600 }}>{fmtFull(p.value)}</span>
@@ -401,8 +405,15 @@ export default function AnalyticsPage() {
     const [walletId, setWalletId] = useState<number | null>(null);
     const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('12');
     const [forecast, setForecast] = useState<number>(3);
-    const [customFrom, setCustomFrom] = useState<string>(() => monthStartYmd(-11));
-    const [customTo, setCustomTo] = useState<string>(() => monthEndYmd(3));
+    // The user's months: from their pay day to the day before the next one
+    const { months: monthSettings } = useMonthStart();
+    const months = monthSettings ?? DEFAULT_MONTHS;
+    const currentKey = monthKeyOf(months, ymd(new Date()));
+    // Custom period: the current month until the user picks other dates
+    const [pickedFrom, setCustomFrom] = useState<string | null>(null);
+    const [pickedTo, setCustomTo] = useState<string | null>(null);
+    const customFrom = pickedFrom ?? monthRange(months, currentKey).start;
+    const customTo = pickedTo ?? monthRange(months, currentKey).end;
     const [periodLoaded, setPeriodLoaded] = useState(false);
     useEffect(() => {
         const saved = loadPeriod();
@@ -410,10 +421,10 @@ export default function AnalyticsPage() {
             setPeriodPreset(saved.preset);
             if (FORECAST_OPTIONS.includes(saved.forecast as any)) setForecast(saved.forecast);
             // Older saves hold whole months ('yyyy-MM'): widen them to their first / last day
-            if (DAY_RE.test(saved.from)) setCustomFrom(saved.from);
-            else if (MONTH_RE.test(saved.from)) setCustomFrom(`${saved.from}-01`);
-            if (DAY_RE.test(saved.to)) setCustomTo(saved.to);
-            else if (MONTH_RE.test(saved.to)) {
+            if (saved.from && DAY_RE.test(saved.from)) setCustomFrom(saved.from);
+            else if (saved.from && MONTH_RE.test(saved.from)) setCustomFrom(`${saved.from}-01`);
+            if (saved.to && DAY_RE.test(saved.to)) setCustomTo(saved.to);
+            else if (saved.to && MONTH_RE.test(saved.to)) {
                 const [y, m] = saved.to.split('-').map(Number);
                 setCustomTo(ymd(new Date(y, m, 0)));
             }
@@ -423,11 +434,11 @@ export default function AnalyticsPage() {
     useEffect(() => {
         if (!periodLoaded) return;
         try {
-            window.localStorage.setItem(PERIOD_STORAGE_KEY, JSON.stringify({ preset: periodPreset, forecast, from: customFrom, to: customTo }));
+            window.localStorage.setItem(PERIOD_STORAGE_KEY, JSON.stringify({ preset: periodPreset, forecast, from: pickedFrom, to: pickedTo }));
         } catch { /* storage unavailable */ }
-    }, [periodLoaded, periodPreset, forecast, customFrom, customTo]);
+    }, [periodLoaded, periodPreset, forecast, pickedFrom, pickedTo]);
     const customValid = DAY_RE.test(customFrom) && DAY_RE.test(customTo) && customFrom <= customTo;
-    const query = periodPreset === 'custom' && !customValid ? null : periodQuery(periodPreset, forecast, customFrom, customTo);
+    const query = periodPreset === 'custom' && !customValid ? null : periodQuery(periodPreset, forecast, customFrom, customTo, currentKey);
     const forecastApplies = periodPreset !== 'custom' && periodPreset !== 'last-year';
     const [data, setData] = useState<AnalyticsData | null>(null);
     const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -441,15 +452,17 @@ export default function AnalyticsPage() {
     const [cumulGranularity, setCumulGranularity] = useState<CumulativeGranularity>('monthly');
     const [showTxOnHover, setShowTxOnHover] = useState(false);
     const [catTab, setCatTab] = useState<'outcome' | 'income'>('outcome');
+    // Categories open on the current month
+    const [catScope, setCatScope] = useState<'month' | 'period'>('month');
 
     // Balance adjustments are corrections, not real spending or income: leave
     // them out of the breakdown and recompute the shares without them.
     const catData: CategoryData[] = useMemo(() => {
         if (!data) return [];
-        const rows = data.categoryBreakdown[catTab].filter((c) => c.category !== ADJUSTMENT_CATEGORY);
+        const rows = (catScope === 'month' ? data.categoryBreakdownMonth : data.categoryBreakdown)[catTab].filter((c) => c.category !== ADJUSTMENT_CATEGORY);
         const total = rows.reduce((sum, c) => sum + Number(c.total), 0);
         return rows.map((c) => ({ ...c, percentage: total > 0 ? Math.round((Number(c.total) / total) * 100) : 0 }));
-    }, [data, catTab]);
+    }, [data, catTab, catScope]);
     const [catDisplay, setCatDisplay] = useState<CatDisplayType>('pie');
 
     // ── Chart order ──
@@ -539,7 +552,7 @@ export default function AnalyticsPage() {
             categories: isOthers ? pieData.others.map((o) => o.category) : [cat.category],
         });
     };
-    useEffect(() => { setOpenCat(null); }, [catTab, walletId, query]);
+    useEffect(() => { setOpenCat(null); }, [catTab, catScope, walletId, query]);
 
     const catColor = (cat: CategoryData, i: number) => cat.color || PIE_COLORS[i % PIE_COLORS.length];
     const fmtPct = (cat: CategoryData) => (cat.percentage < 1 && Number(cat.total) > 0 ? '<1%' : `${cat.percentage}%`);
@@ -562,7 +575,7 @@ export default function AnalyticsPage() {
     const requestId = useRef(0);
 
     const fetchData = useCallback(async () => {
-        if (!walletId || !query || !periodLoaded) return;
+        if (!walletId || !query || !periodLoaded || !monthSettings) return;
         const id = ++requestId.current;
         setLoading(true);
         setError('');
@@ -581,7 +594,7 @@ export default function AnalyticsPage() {
         } finally {
             if (id === requestId.current) setLoading(false);
         }
-    }, [walletId, query, periodLoaded]);
+    }, [walletId, query, periodLoaded, monthSettings]);
 
     useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -606,10 +619,12 @@ export default function AnalyticsPage() {
     const periodText = periodPreset === 'ytd'
         ? 'depuis janvier'
         : periodPreset === 'last-year'
-            ? `sur ${new Date().getFullYear() - 1}`
+            ? `sur ${Number(currentKey.slice(0, 4)) - 1}`
             : periodPreset === 'custom' && data?.period?.fromDate && data.period.toDate
                 ? `du ${frDate(data.period.fromDate)} au ${frDate(data.period.toDate)}`
                 : `sur ${historyMonths} mois`;
+
+    const catPeriodText = catScope === 'month' ? `ce mois-ci (${data?.currentMonth.label ?? ''})` : periodText;
 
     // ── Cumulative data ──
     const cumulData = (() => {
@@ -620,10 +635,7 @@ export default function AnalyticsPage() {
     // ── "Aujourd'hui" marker: the point for the current month / day, and the last
     // point, so the forecast part after today can be shaded ──
     const todayKey = (() => {
-        const now = new Date();
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const monthKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-        const key = cumulGranularity === 'monthly' ? monthKey : `${monthKey}-${pad(now.getDate())}`;
+        const key = cumulGranularity === 'monthly' ? currentKey : todayYmd;
         return cumulData.some((d) => d.monthKey === key) ? key : undefined;
     })();
     const lastKey = cumulData.length ? cumulData[cumulData.length - 1].monthKey : undefined;
@@ -653,7 +665,10 @@ export default function AnalyticsPage() {
         const dateKey = label;
 
         const dayTx = showTxOnHover
-            ? transactions.filter(t => t.date?.startsWith(dateKey))
+            ? transactions.filter(t => {
+                const day = ymd(toDay(t.date));
+                return (cumulGranularity === 'monthly' ? monthKeyOf(months, day) : day) === dateKey;
+            })
             : [];
 
         return (
@@ -667,7 +682,7 @@ export default function AnalyticsPage() {
                 maxWidth: 300,
                 minWidth: 180,
             }}>
-                <p style={{ color: GD.text, fontWeight: 600, marginBottom: 6 }}>{point?.month ?? label}</p>
+                <p style={{ color: GD.text, fontWeight: 600, marginBottom: 6 }}>{point?.range ?? point?.month ?? label}</p>
                 <p style={{ color: PURPLE_C, fontWeight: 700, margin: 0, marginBottom: showTxOnHover ? 8 : 0 }}>
                     Solde : {fmtFull(value)}
                 </p>
@@ -806,7 +821,8 @@ export default function AnalyticsPage() {
 
                 {data && s && (
                     <>
-                        {/* ── KPIs ── */}
+                        {/* ── KPIs: the current month ── */}
+                        <h2 className="-mb-3 text-sm font-medium text-fg-muted first-letter:uppercase">{data.currentMonth.label}</h2>
                         <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
                             <KpiCard
                                 label="Solde actuel"
@@ -829,9 +845,9 @@ export default function AnalyticsPage() {
                             />
                             <KpiCard
                                 label="Taux d'épargne"
-                                value={`${s.savingsRate}%`}
-                                color={s.savingsRate >= 0 ? ACCENT : EXPENSE_C}
-                                sub={`${periodText} · ${fmt(s.periodIncome - s.periodOutcome)} net`}
+                                value={s.currentMonth.income > 0 ? `${Math.round((s.currentMonth.balance / s.currentMonth.income) * 100)}%` : '—'}
+                                color={s.currentMonth.balance >= 0 ? ACCENT : EXPENSE_C}
+                                sub={`${fmt(s.currentMonth.balance)} net ce mois, à ce jour · ${s.savingsRate}% ${periodText}`}
                             />
                         </div>
 
@@ -962,7 +978,7 @@ export default function AnalyticsPage() {
                                             </linearGradient>
                                         </defs>
                                         <CartesianGrid {...gridStyle} />
-                                        <XAxis dataKey="monthKey" tickFormatter={cumulTick} tick={axisStyle} interval={Math.floor(cumulData.length / 15)} />
+                                        <XAxis dataKey="monthKey" tickFormatter={cumulTick} tick={axisStyle} interval="preserveStartEnd" minTickGap={16} />
                                         <YAxis tick={axisStyle} tickFormatter={fmt} width={80} />
                                         <Tooltip content={<CumulativeTooltip />} />
                                         <ReferenceLine y={0} stroke={GD.border2} strokeDasharray="4 4" />
@@ -981,7 +997,7 @@ export default function AnalyticsPage() {
                                 ) : (
                                     <LineChart data={cumulData} margin={{ top: 22, right: 8 }}>
                                         <CartesianGrid {...gridStyle} />
-                                        <XAxis dataKey="monthKey" tickFormatter={cumulTick} tick={axisStyle} interval={Math.floor(cumulData.length / 15)} />
+                                        <XAxis dataKey="monthKey" tickFormatter={cumulTick} tick={axisStyle} interval="preserveStartEnd" minTickGap={16} />
                                         <YAxis tick={axisStyle} tickFormatter={fmt} width={80} />
                                         <Tooltip content={<CumulativeTooltip />} />
                                         <ReferenceLine y={0} stroke={GD.border2} strokeDasharray="4 4" />
@@ -1006,9 +1022,17 @@ export default function AnalyticsPage() {
                         <ChartCard
                             move={moveChart('categories')}
                             title={catTab === 'outcome' ? 'Dépenses par catégorie' : 'Revenus par catégorie'}
-                            subtitle={`Part de chaque catégorie ${periodText}, hors ajustements de solde`}
+                            subtitle={`Part de chaque catégorie ${catPeriodText}, hors ajustements de solde`}
                             controls={
                                 <>
+                                    <SegmentedControl<'month' | 'period'>
+                                        value={catScope}
+                                        onChange={setCatScope}
+                                        options={[
+                                            { value: 'month', label: 'Ce mois-ci' },
+                                            { value: 'period', label: 'Toute la période' },
+                                        ]}
+                                    />
                                     <SegmentedControl<'outcome' | 'income'>
                                         value={catTab}
                                         onChange={setCatTab}
@@ -1236,10 +1260,10 @@ export default function AnalyticsPage() {
                                 type={catTab}
                                 categories={openCat.categories}
                                 recurring={openCat.recurring}
-                                from={data.period.fromDate}
+                                from={catScope === 'month' ? data.currentMonth.start : data.period.fromDate}
                                 // Same window as the breakdown: nothing after today
-                                to={data.period.toDate < todayYmd ? data.period.toDate : todayYmd}
-                                periodText={periodText}
+                                to={catScope === 'period' && data.period.toDate < todayYmd ? data.period.toDate : todayYmd}
+                                periodText={catPeriodText}
                                 transactions={transactions}
                                 onClose={() => setOpenCat(null)}
                             />

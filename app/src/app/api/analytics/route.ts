@@ -3,21 +3,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { requireUserId } from '@/lib/auth';
 import { canReadWallet } from '@/lib/auth/wallet-permissions';
-import {
-    addDays, addWeeks, addMonths, addYears,
-    isBefore, isAfter, format,
-    startOfMonth, endOfMonth,
-    subMonths, startOfDay, differenceInCalendarMonths,
-} from 'date-fns';
+import { addDays, isBefore, isAfter, format, startOfDay } from 'date-fns';
+import { getMonthSettings } from '@/lib/month-start';
+import { MonthConfig, keyDiff, monthKeyOf, monthLabel, monthRange, monthTick, shiftKey } from '@/lib/period';
+import { nthOccurrence } from '@/lib/recurrence';
 
 /** Longest period served at once (10 years, ~3 650 daily points). */
 const MAX_MONTHS = 120;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-function parseMonth(ym: string): Date {
-    const [y, m] = ym.split('-').map(Number);
-    return new Date(y, m - 1, 1);
-}
 /** 'yyyy-MM-dd' (local midnight) or null when the day does not exist (e.g. 2026-02-30). */
 function parseDay(s: string): Date | null {
     if (!DAY_RE.test(s)) return null;
@@ -29,19 +23,6 @@ function parseDay(s: string): Date | null {
 // ─── Prediction helpers ───────────────────────────────────────────────────────
 
 type RecurrenceType = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'yearly';
-
-function getNextOccurrence(date: Date, type: RecurrenceType): Date {
-    switch (type) {
-        case 'daily': return addDays(date, 1);
-        case 'weekly': return addWeeks(date, 1);
-        case 'biweekly': return addWeeks(date, 2);
-        case 'monthly': return addMonths(date, 1);
-        case 'bimonthly': return addMonths(date, 2);
-        case 'quarterly': return addMonths(date, 3);
-        case 'yearly': return addYears(date, 1);
-        default: return addMonths(date, 1);
-    }
-}
 
 interface RecurringTx {
     id: number;
@@ -62,15 +43,15 @@ function generatePredictionsForRange(
     rangeEnd: Date,
 ): TxEntry[] {
     const results: TxEntry[] = [];
-    let cur = new Date(tx.date);
+    const first = parseLocalDate(tx.date);
     const limit = tx.recurrence_end_date
-        ? (isBefore(new Date(tx.recurrence_end_date), rangeEnd)
-            ? new Date(tx.recurrence_end_date)
+        ? (isBefore(parseLocalDate(tx.recurrence_end_date), rangeEnd)
+            ? parseLocalDate(tx.recurrence_end_date)
             : rangeEnd)
         : rangeEnd;
 
-    while (true) {
-        cur = getNextOccurrence(cur, tx.recurrence_type);
+    for (let n = 1; ; n++) {
+        const cur = nthOccurrence(first, tx.recurrence_type, n);
         if (isAfter(cur, limit)) break;
         if (cur >= rangeStart && cur <= rangeEnd) {
             results.push({
@@ -88,6 +69,7 @@ function generatePredictionsForRange(
 
 interface Bucket {
     label: string;       // display label
+    range?: string;      // full label of a month (tooltips)
     key: string;         // sort key
     start: Date;
     end: Date;
@@ -100,19 +82,20 @@ interface Bucket {
     is_future: boolean;
 }
 
-function buildMonthlyBuckets(historyStart: Date, totalMonths: number, now: Date): Bucket[] {
+function buildMonthlyBuckets(cfg: MonthConfig, firstKey: string, totalMonths: number, currentKey: string): Bucket[] {
     const buckets: Bucket[] = [];
     for (let i = 0; i < totalMonths; i++) {
-        const d = addMonths(historyStart, i);
-        const start = startOfMonth(d);
-        const end = endOfMonth(d);
+        const key = shiftKey(firstKey, i);
+        const { start, end } = monthRange(cfg, key);
         buckets.push({
-            label: format(d, 'MMM yy'),
-            key: format(d, 'yyyy-MM'),
-            start, end,
+            label: monthTick(cfg, key),
+            range: monthLabel(cfg, key),
+            key,
+            start: parseLocalDate(start),
+            end: parseLocalDate(end),
             income: 0, outcome: 0, balance: 0, cumulative: 0,
             predicted_income: 0, predicted_outcome: 0,
-            is_future: startOfMonth(d) > startOfMonth(now),
+            is_future: key > currentKey,
         });
     }
     return buckets;
@@ -150,14 +133,13 @@ function fillBuckets(
     realTxs: TxEntry[],
     predictions: TxEntry[],
     anchorBalance: number,
+    keyOf: (day: string) => string,
 ) {
-    // Buckets are keyed 'yyyy-MM' or 'yyyy-MM-dd': look them up by date prefix
-    const keyLen = buckets[0]?.key.length ?? 7;
     const byKey = new Map(buckets.map(b => [b.key, b]));
 
     // Assign real transactions
     for (const tx of realTxs) {
-        const bucket = byKey.get(tx.date.slice(0, keyLen));
+        const bucket = byKey.get(keyOf(tx.date));
         if (!bucket) continue;
         if (tx.type === 'income') bucket.income += tx.amount;
         else bucket.outcome += tx.amount;
@@ -165,7 +147,7 @@ function fillBuckets(
 
     // Assign predictions
     for (const pred of predictions) {
-        const bucket = byKey.get(pred.date.slice(0, keyLen));
+        const bucket = byKey.get(keyOf(pred.date));
         if (!bucket) continue;
         if (pred.type === 'income') bucket.predicted_income += pred.amount;
         else bucket.predicted_outcome += pred.amount;
@@ -210,40 +192,46 @@ export async function GET(request: NextRequest) {
         }
 
         const now = new Date();
+        const today = format(now, 'yyyy-MM-dd');
+        // The user's months (they start on their pay day, see lib/period.ts)
+        const months = await getMonthSettings(userId);
+        const currentKey = monthKeyOf(months, today);
 
         // ── 0. Period: [from, to], in whole months ('yyyy-MM') or exact days
         // ('yyyy-MM-dd'). Defaults to the last `months` months + 3 months of
         // forecast. `from=all` starts at the first transaction.
-        // `periodStart` is the first day counted; `historyStart` is the start of its
-        // month (monthly buckets are whole calendar months, the first and last ones
-        // only count the days inside the period).
-        let periodStart = startOfMonth(subMonths(now, monthsBack - 1));
+        // `periodStartStr` is the first day counted; `firstKey` is its month
+        // (monthly buckets are whole months, the first and last ones only count
+        // the days inside the period).
+        let periodStartStr = monthRange(months, shiftKey(currentKey, 1 - monthsBack)).start;
         if (fromParam === 'all') {
             const first = await pool.query(
                 `SELECT MIN(date)::text AS d FROM transactions WHERE wallet_id = $1`,
                 [parseInt(walletId)],
             );
-            if (first.rows[0]?.d) periodStart = startOfMonth(parseLocalDate(first.rows[0].d));
+            if (first.rows[0]?.d) periodStartStr = monthRange(months, monthKeyOf(months, first.rows[0].d)).start;
         } else if (fromParam && MONTH_RE.test(fromParam)) {
-            periodStart = parseMonth(fromParam);
+            periodStartStr = monthRange(months, fromParam).start;
         } else if (fromParam && parseDay(fromParam)) {
-            periodStart = parseDay(fromParam)!;
+            periodStartStr = fromParam;
         }
-        let rangeEnd = toParam && MONTH_RE.test(toParam)
-            ? endOfMonth(parseMonth(toParam))
+        let rangeEndStr = toParam && MONTH_RE.test(toParam)
+            ? monthRange(months, toParam).end
             : toParam && parseDay(toParam)
-                ? parseDay(toParam)!
-                : endOfMonth(addMonths(now, 3));
-        if (rangeEnd < periodStart) rangeEnd = endOfMonth(periodStart);
-        let historyStart = startOfMonth(periodStart);
-        let totalMonths = differenceInCalendarMonths(rangeEnd, historyStart) + 1;
+                ? toParam
+                : monthRange(months, shiftKey(currentKey, 3)).end;
+        if (rangeEndStr < periodStartStr) rangeEndStr = monthRange(months, monthKeyOf(months, periodStartStr)).end;
+        const lastKey = monthKeyOf(months, rangeEndStr);
+        let firstKey = monthKeyOf(months, periodStartStr);
+        let totalMonths = keyDiff(firstKey, lastKey) + 1;
         if (totalMonths > MAX_MONTHS) {
             // Keep the end, drop the oldest months
-            historyStart = startOfMonth(subMonths(rangeEnd, MAX_MONTHS - 1));
-            periodStart = historyStart;
+            firstKey = shiftKey(lastKey, 1 - MAX_MONTHS);
+            periodStartStr = monthRange(months, firstKey).start;
             totalMonths = MAX_MONTHS;
         }
-        const periodStartStr = format(periodStart, 'yyyy-MM-dd');
+        const periodStart = parseLocalDate(periodStartStr);
+        const rangeEnd = parseLocalDate(rangeEndStr);
         // Recurrences are projected up to the end of the period (nothing if it is in the past)
         const forecastEnd = rangeEnd;
 
@@ -257,7 +245,7 @@ export async function GET(request: NextRequest) {
        ORDER BY date ASC`,
             // On charge jusqu'à la fin du mois courant pour inclure les transactions
             // saisies manuellement avec une date dans le futur proche (même mois)
-            [parseInt(walletId), periodStartStr, format(rangeEnd, 'yyyy-MM-dd')],
+            [parseInt(walletId), periodStartStr, rangeEndStr],
         );
         const realTxs = txResult.rows as TxEntry[];
 
@@ -299,7 +287,7 @@ export async function GET(request: NextRequest) {
          AND t.is_recurring = TRUE
          AND t.date <= $2
          AND (t.recurrence_end_date IS NULL OR t.recurrence_end_date >= $3)`,
-            [parseInt(walletId), format(forecastEnd, 'yyyy-MM-dd'), periodStartStr],
+            [parseInt(walletId), rangeEndStr, periodStartStr],
         );
 
         // Les prédictions couvrent toutes les occurrences récurrentes strictement
@@ -313,11 +301,12 @@ export async function GET(request: NextRequest) {
         }
 
         // ── 5. Build monthly buckets ──────────────────────────────────────────────
-        const monthlyBuckets = buildMonthlyBuckets(historyStart, totalMonths, now);
-        fillBuckets(monthlyBuckets, realTxs, allPredictions, anchorBalance);
+        const monthlyBuckets = buildMonthlyBuckets(months, firstKey, totalMonths, currentKey);
+        fillBuckets(monthlyBuckets, realTxs, allPredictions, anchorBalance, (day) => monthKeyOf(months, day));
 
         const monthly = monthlyBuckets.map(b => ({
             month: b.label,
+            range: b.range,
             monthKey: b.key,
             income: b.income,
             outcome: b.outcome,
@@ -330,7 +319,7 @@ export async function GET(request: NextRequest) {
 
         // ── 6. Build daily buckets (same anchor: they start exactly at periodStart)
         const weeklyBuckets = buildDailyBuckets(periodStart, rangeEnd, now);
-        fillBuckets(weeklyBuckets, realTxs, allPredictions, anchorBalance);
+        fillBuckets(weeklyBuckets, realTxs, allPredictions, anchorBalance, (day) => day);
 
         const weekly = weeklyBuckets.map(b => ({
             month: b.label,   // reuse field name so frontend is identical
@@ -341,52 +330,61 @@ export async function GET(request: NextRequest) {
         }));
 
         // ── 7. Category breakdown ─────────────────────────────────────────────────
-        const catResult = await pool.query(
-            `SELECT
-         COALESCE(c.name, t.category, 'Sans catégorie') AS category,
-         COALESCE(c.icon, '')                            AS icon,
-         COALESCE(c.color, '#94a3b8')                   AS color,
-         t.type,
-         SUM(t.amount)::float                           AS total,
-         COALESCE(SUM(t.amount) FILTER (WHERE t.is_recurring), 0)::float AS recurring
-       FROM transactions t
-       LEFT JOIN categories c ON c.id = t.category_id
-       WHERE t.wallet_id = $1
-         AND t.date >= $2
-         AND t.date <= $3
-       GROUP BY COALESCE(c.name, t.category, 'Sans catégorie'), c.icon, c.color, t.type
-       ORDER BY total DESC`,
-            [parseInt(walletId), periodStartStr, format(rangeEnd < now ? rangeEnd : now, 'yyyy-MM-dd')],
-        );
+        const categoryTotals = async (from: string, to: string) => {
+            const catResult = await pool.query(
+                `SELECT
+             COALESCE(c.name, t.category, 'Sans catégorie') AS category,
+             COALESCE(c.icon, '')                            AS icon,
+             COALESCE(c.color, '#94a3b8')                   AS color,
+             t.type,
+             SUM(t.amount)::float                           AS total,
+             COALESCE(SUM(t.amount) FILTER (WHERE t.is_recurring), 0)::float AS recurring
+           FROM transactions t
+           LEFT JOIN categories c ON c.id = t.category_id
+           WHERE t.wallet_id = $1
+             AND t.date >= $2
+             AND t.date <= $3
+           GROUP BY COALESCE(c.name, t.category, 'Sans catégorie'), c.icon, c.color, t.type
+           ORDER BY total DESC`,
+                [parseInt(walletId), from, to],
+            );
 
-        const categoryBreakdown: {
-            outcome: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
-            income: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
-        } = { outcome: [], income: [] };
+            const categoryBreakdown: {
+                outcome: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
+                income: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
+            } = { outcome: [], income: [] };
 
-        const totals = { income: 0, outcome: 0 };
-        for (const row of catResult.rows) totals[row.type as 'income' | 'outcome'] += row.total;
-        for (const row of catResult.rows) {
-            const t = totals[row.type as 'income' | 'outcome'] || 1;
-            categoryBreakdown[row.type as 'income' | 'outcome'].push({
-                category: row.category,
-                icon: row.icon,
-                color: row.color,
-                total: row.total,
-                recurring: row.recurring,   // part coming from recurring transactions
-                percentage: Math.round((row.total / t) * 100),
-            });
-        }
+            const totals = { income: 0, outcome: 0 };
+            for (const row of catResult.rows) totals[row.type as 'income' | 'outcome'] += row.total;
+            for (const row of catResult.rows) {
+                const t = totals[row.type as 'income' | 'outcome'] || 1;
+                categoryBreakdown[row.type as 'income' | 'outcome'].push({
+                    category: row.category,
+                    icon: row.icon,
+                    color: row.color,
+                    total: row.total,
+                    recurring: row.recurring,   // part coming from recurring transactions
+                    percentage: Math.round((row.total / t) * 100),
+                });
+            }
+
+            return categoryBreakdown;
+        };
+        // Nothing after today: the breakdown shows what was really spent or received
+        const currentMonth = monthRange(months, currentKey);
+        const [categoryBreakdown, categoryBreakdownMonth] = await Promise.all([
+            categoryTotals(periodStartStr, rangeEndStr < today ? rangeEndStr : today),
+            categoryTotals(currentMonth.start, today),
+        ]);
 
         // ── 7b. This month vs monthly average, per expense category ─────────────
         // Average over the previous months of the period that have any spending
         // (a wallet younger than the period is not diluted by empty months).
-        const currentMonthStart = format(startOfMonth(now), 'yyyy-MM-dd');
         const catMonthResult = await pool.query(
             `SELECT
          COALESCE(c.name, t.category, 'Sans catégorie') AS category,
          COALESCE(c.color, '#94a3b8')                   AS color,
-         to_char(t.date, 'YYYY-MM')                      AS month,
+         t.date::text                                   AS day,
          SUM(t.amount)::float                           AS total
        FROM transactions t
        LEFT JOIN categories c ON c.id = t.category_id
@@ -395,11 +393,8 @@ export async function GET(request: NextRequest) {
          AND t.date >= $2
          AND t.date <= $3
        GROUP BY 1, 2, 3`,
-            [parseInt(walletId), format(historyStart < startOfMonth(now) ? historyStart : startOfMonth(now), 'yyyy-MM-dd'), format(now, 'yyyy-MM-dd')],
+            [parseInt(walletId), monthRange(months, firstKey < currentKey ? firstKey : currentKey).start, today],
         );
-        const curKey = format(now, 'yyyy-MM');
-        const periodFirstKey = format(historyStart, 'yyyy-MM');
-        const periodLastKey = format(rangeEnd, 'yyyy-MM');
         const pastMonths = new Set<string>();
         const byCat = new Map<string, { category: string; color: string; current: number; pastTotal: number; planned: number }>();
         const catEntry = (category: string, color = '#94a3b8') => {
@@ -410,17 +405,17 @@ export async function GET(request: NextRequest) {
         for (const row of catMonthResult.rows) {
             if (row.category === 'Ajustement') continue; // balance corrections, not spending
             const e = catEntry(row.category, row.color);
-            if (row.month === curKey) e.current += row.total;
-            else if (row.month >= periodFirstKey && row.month <= periodLastKey) { e.pastTotal += row.total; pastMonths.add(row.month); }
+            const month = monthKeyOf(months, row.day);
+            if (month === currentKey) e.current += row.total;
+            else if (month >= firstKey && month <= lastKey) { e.pastTotal += row.total; pastMonths.add(month); }
         }
         // Recurring expenses still to come this month (predictions start tomorrow)
-        const currentMonthEnd = format(endOfMonth(now), 'yyyy-MM-dd');
         const curMonthPredictions: TxEntry[] = [];
         for (const tx of recurResult.rows) {
-            curMonthPredictions.push(...generatePredictionsForRange(tx, predictionStart, endOfMonth(now)));
+            curMonthPredictions.push(...generatePredictionsForRange(tx, predictionStart, parseLocalDate(currentMonth.end)));
         }
         for (const pred of curMonthPredictions) {
-            if (pred.type !== 'outcome' || pred.date > currentMonthEnd || pred.date < currentMonthStart) continue;
+            if (pred.type !== 'outcome') continue;
             catEntry(pred.category ?? 'Sans catégorie').planned += pred.amount;
         }
         const pastCount = pastMonths.size;
@@ -436,19 +431,21 @@ export async function GET(request: NextRequest) {
         };
 
         // ── 8. Summary KPIs ───────────────────────────────────────────────────────
-        const currentMonthKey = format(now, 'yyyy-MM');
-        const prevMonthKey = format(subMonths(now, 1), 'yyyy-MM');
-        const kpiResult = await pool.query(
-            `SELECT to_char(date, 'YYYY-MM') AS month,
-              COALESCE(SUM(CASE WHEN type = 'income' THEN amount END), 0)::float AS income,
+        const monthTotals = async ({ start, end }: { start: string; end: string }) => {
+            const { rows } = await pool.query(
+                `SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount END), 0)::float AS income,
               COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount END), 0)::float AS outcome
        FROM transactions
-       WHERE wallet_id = $1 AND date >= $2 AND date <= $3
-       GROUP BY 1`,
-            [parseInt(walletId), format(startOfMonth(subMonths(now, 1)), 'yyyy-MM-dd'), format(endOfMonth(now), 'yyyy-MM-dd')],
-        );
-        const curMonth = kpiResult.rows.find(r => r.month === currentMonthKey);
-        const prevMonth = kpiResult.rows.find(r => r.month === prevMonthKey);
+       WHERE wallet_id = $1 AND date >= $2 AND date <= $3`,
+                [parseInt(walletId), start, end],
+            );
+            const { income, outcome } = rows[0] as { income: number; outcome: number };
+            return { income, outcome, balance: income - outcome };
+        };
+        const [curMonth, prevMonth] = await Promise.all([
+            monthTotals(currentMonth),
+            monthTotals(monthRange(months, shiftKey(currentKey, -1))),
+        ]);
 
         const totalIncome = realTxs.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const totalOutcome = realTxs.filter(t => t.type === 'outcome').reduce((s, t) => s + t.amount, 0);
@@ -458,27 +455,21 @@ export async function GET(request: NextRequest) {
             monthly,
             weekly,
             categoryBreakdown,
+            categoryBreakdownMonth,
+            currentMonth: { key: currentKey, start: currentMonth.start, end: currentMonth.end, label: monthLabel(months, currentKey) },
             monthVsAverage,
             period: {
-                from: format(historyStart, 'yyyy-MM'),
-                to: format(rangeEnd, 'yyyy-MM'),
+                from: firstKey,
+                to: lastKey,
                 fromDate: periodStartStr,
-                toDate: format(rangeEnd, 'yyyy-MM-dd'),
+                toDate: rangeEndStr,
                 months: totalMonths,
-                historyMonths: Math.max(0, Math.min(totalMonths, differenceInCalendarMonths(now, historyStart) + 1)),
+                historyMonths: Math.max(0, Math.min(totalMonths, keyDiff(firstKey, currentKey) + 1)),
             },
             summary: {
                 currentBalance,
-                currentMonth: {
-                    income: curMonth?.income ?? 0,
-                    outcome: curMonth?.outcome ?? 0,
-                    balance: (curMonth?.income ?? 0) - (curMonth?.outcome ?? 0),
-                },
-                prevMonth: {
-                    income: prevMonth?.income ?? 0,
-                    outcome: prevMonth?.outcome ?? 0,
-                    balance: (prevMonth?.income ?? 0) - (prevMonth?.outcome ?? 0),
-                },
+                currentMonth: curMonth,
+                prevMonth,
                 savingsRate,
                 periodIncome: totalIncome,
                 periodOutcome: totalOutcome,

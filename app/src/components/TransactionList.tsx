@@ -8,6 +8,10 @@ import { Inbox, Loader2, Pencil, Repeat, Trash2 } from 'lucide-react';
 import { formatEUR } from '@/lib/format';
 import { dayTitle, groupByDay } from '@/lib/days';
 import { CategoryLabel, SortHeader, useTransactionSort } from './sortable';
+import { MonthBadge, MonthStartModal } from './MonthStart';
+import { toDay, ymd } from '@/lib/recurrence';
+import { nearestMonth } from '@/lib/period';
+import type { MonthSettings } from '@/lib/month-start';
 
 export interface Transaction {
   id: number;
@@ -29,15 +33,31 @@ interface TransactionListProps {
   transactions: Transaction[];
   onTransactionDeleted: () => void;
   onTransactionUpdated?: () => void;
+  /** The user's months, to show the « Début de mois » label. */
+  months?: MonthSettings | null;
 }
 
 export default function TransactionList({
   transactions,
   onTransactionDeleted,
-  onTransactionUpdated
+  onTransactionUpdated,
+  months,
 }: TransactionListProps) {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [movingMonth, setMovingMonth] = useState<string | null>(null);
+
+  /** Month opened by this pay, if it carries the label. */
+  const openedMonth = (t: Transaction): string | null => {
+    if (!months || t.type !== 'income') return null;
+    const own = Object.keys(months.labels).find((key) => months.labels[key] === t.id);
+    if (own) return own;
+    // Recurring pay (or one of its coming dates): the real pay of that month takes over once labelled
+    const source = (t as any).original_transaction_id ?? t.id;
+    if (months.recurring?.id !== source) return null;
+    const key = nearestMonth(months.day, ymd(toDay(t.date)));
+    return months.labels[key] ? null : key;
+  };
   const { sorted, sort, toggle } = useTransactionSort(transactions);
 
   const handleDelete = async (id: number) => {
@@ -97,6 +117,7 @@ export default function TransactionList({
     const predicted = (transaction as any).is_predicted === true;
     const isIncome = transaction.type === 'income';
     const categoryName = transaction.category_name || transaction.category;
+    const opened = openedMonth(transaction);
     return (
       <tr key={transaction.id} className="group transition-colors hover:bg-surface-2">
         <td className="px-5 py-3">
@@ -106,6 +127,7 @@ export default function TransactionList({
             </span>
             <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-subtle">
               {!byDay && <span className="sm:hidden">{format(new Date(transaction.date), 'd MMM', { locale: fr })}</span>}
+              {opened && <MonthBadge onClick={() => setMovingMonth(opened)} />}
               {categoryName && <span className="md:hidden">{categoryName}</span>}
               {transaction.is_recurring && (
                 <span className="inline-flex items-center gap-1">
@@ -195,6 +217,10 @@ export default function TransactionList({
           )}
         </table>
       </div>
+
+      {movingMonth && months && (
+        <MonthStartModal months={months} monthKey={movingMonth} onClose={() => setMovingMonth(null)} />
+      )}
 
       {editingTransaction && (
         <EditTransactionModal

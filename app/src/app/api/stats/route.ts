@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
-import { addDays, addWeeks, addMonths, addYears, isBefore, isAfter, format } from 'date-fns';
+import { addDays, isBefore, isAfter, format } from 'date-fns';
+import { nthOccurrence } from '@/lib/recurrence';
 import { requireUserId } from '@/lib/auth';
 import { canReadWallet } from '@/lib/auth/wallet-permissions';
 
@@ -21,41 +22,20 @@ interface RecurringTransaction {
   recurrence_end_date: string | null;
 }
 
-function getNextOccurrence(startDate: Date, recurrenceType: string): Date {
-  switch (recurrenceType) {
-    case 'daily':
-      return addDays(startDate, 1);
-    case 'weekly':
-      return addWeeks(startDate, 1);
-    case 'biweekly':
-      return addWeeks(startDate, 2);
-    case 'monthly':
-      return addMonths(startDate, 1);
-    case 'bimonthly':
-      return addMonths(startDate, 2);
-    case 'quarterly':
-      return addMonths(startDate, 3);
-    case 'yearly':
-      return addYears(startDate, 1);
-    default:
-      return addMonths(startDate, 1);
-  }
-}
-
 function generatePredictionsForTransaction(
   transaction: RecurringTransaction,
   endDate: Date
 ): Array<{ type: 'income' | 'outcome'; amount: number; date: string }> {
   const predictions: Array<{ type: 'income' | 'outcome'; amount: number; date: string }> = [];
-  let currentDate = new Date(transaction.date);
+  const firstDate = new Date(transaction.date);
   const maxDate = transaction.recurrence_end_date
     ? new Date(transaction.recurrence_end_date)
     : endDate;
 
   const limitDate = isBefore(maxDate, endDate) ? maxDate : endDate;
 
-  while (true) {
-    currentDate = getNextOccurrence(currentDate, transaction.recurrence_type);
+  for (let n = 1; ; n++) {
+    const currentDate = nthOccurrence(firstDate, transaction.recurrence_type, n);
 
     if (isAfter(currentDate, limitDate)) {
       break;
@@ -248,7 +228,11 @@ export async function GET(request: NextRequest) {
     //    (section "Prévisions du mois")
     if (includePredictions && startDate && endDate) {
       try {
-        const periodPredictions = await getPredictions(walletIdNum, startDate, endDate);
+        // Only what is still to come: past occurrences are entered as real
+        // transactions, counting both would double them (same rule as Analyses)
+        const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+        const from = startDate > tomorrow ? startDate : tomorrow;
+        const periodPredictions = from <= endDate ? await getPredictions(walletIdNum, from, endDate) : [];
 
         periodPredictions.forEach((pred) => {
           if (pred.type === 'income') {

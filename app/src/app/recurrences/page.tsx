@@ -14,14 +14,16 @@ import EditTransactionModal from '@/components/EditTransactionModal';
 import UpcomingRecurring from '@/components/recurring/UpcomingRecurring';
 import { CategoryLabel } from '@/components/sortable';
 import type { Transaction } from '@/components/TransactionList';
+import { MonthBadge } from '@/components/MonthStart';
 import { useWallet } from '@/hooks/useWallet';
+import { useMonthStart } from '@/hooks/useMonthStart';
 import { formatEUR } from '@/lib/format';
 import {
   PER_MONTH,
   RECURRENCE_LABELS,
   RecurrenceType,
   firstOccurrenceOnOrAfter,
-  nextOccurrence,
+  nthOccurrence,
   toDay,
   ymd,
 } from '@/lib/recurrence';
@@ -98,10 +100,9 @@ function segmentAt(s: Series, date: Date): Recurring {
 
 /** Last occurrence strictly before `date` (to tell the user what still counts). */
 function lastBefore(r: Recurring, date: Date): Date | null {
-  let d = toDay(r.t.date);
-  if (d >= date) return null;
-  let prev = d;
-  while (d < date) { prev = d; d = nextOccurrence(d, r.type); }
+  const first = toDay(r.t.date);
+  let prev: Date | null = null;
+  for (let n = 0, d = first; d < date; d = nthOccurrence(first, r.type, ++n)) prev = d;
   return prev;
 }
 
@@ -237,6 +238,7 @@ function StopModal({ s, onClose, onDone }: { s: Series; onClose: () => void; onD
 type Action = 'amount' | 'stop' | 'edit' | 'delete';
 
 function RecurringTable({ items, onAction, ended = false }: { items: Series[]; onAction: (a: Action, s: Series) => void; ended?: boolean }) {
+  const { months } = useMonthStart();
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -263,6 +265,7 @@ function RecurringTable({ items, onAction, ended = false }: { items: Series[]; o
                   </span>
                   <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-fg-subtle">
                     <span>{RECURRENCE_LABELS[r.type]}</span>
+                    {s.segments.some((x) => x.t.id === months?.recurring?.id) && <MonthBadge />}
                     {!ended && !change && r.endDate && <span>· jusqu&apos;au {fmtDay(r.endDate)}</span>}
                     {when && <span className="sm:hidden">· {fmtDay(when)}</span>}
                   </span>
