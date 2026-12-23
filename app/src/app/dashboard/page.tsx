@@ -1,10 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { format, addMonths, startOfMonth, endOfMonth, parseISO } from 'date-fns';
+import { format, addDays, addMonths, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import {
-  CalendarClock, CalendarRange, ChevronDown, ChevronLeft, ChevronRight,
+  CalendarCheck, CalendarClock, CalendarRange, ChevronDown, ChevronLeft, ChevronRight,
   Clock, Loader2, Plus, TrendingDown, TrendingUp, Wallet as WalletIcon,
 } from 'lucide-react';
 import TransactionForm from '@/components/TransactionForm';
@@ -17,9 +17,12 @@ import InvitationsList from '@/components/InvitationsList';
 import BalanceAdjuster from '@/components/BalanceAdjuster';
 import AppHeader from '@/components/layout/AppHeader';
 import UpcomingRecurring from '@/components/recurring/UpcomingRecurring';
+import { MonthStartModal } from '@/components/MonthStart';
 import { useWallet } from '@/hooks/useWallet';
+import { useMonthStart } from '@/hooks/useMonthStart';
 import { formatEUR } from '@/lib/format';
 import { groupByDay } from '@/lib/days';
+import { DEFAULT_MONTHS, Range, monthKeyOf, monthLabel, monthOfRange, monthRange, shiftKey } from '@/lib/period';
 import { CategoryLabel, SortHeader, useTransactionSort } from '@/components/sortable';
 
 interface PredictedTransaction {
@@ -224,20 +227,26 @@ export default function Home() {
     };
   }, []);
 
-  const [dateRange, setDateRange] = useState({
-    start: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
-    end: format(new Date(), 'yyyy-MM-dd'),
-  });
+  // Everything works by month, from the user's pay day to the day before the next one
+  const { months: monthSettings } = useMonthStart();
+  const months = monthSettings ?? DEFAULT_MONTHS;
+  const currentKey = monthKeyOf(months, format(new Date(), 'yyyy-MM-dd'));
+  const currentMonth = monthRange(months, currentKey);
+  const [showMonthStart, setShowMonthStart] = useState<string | null>(null);
 
-  const [predictionDate, setPredictionDate] = useState(
-    format(addMonths(new Date(), 1), 'yyyy-MM-dd')
-  );
+  // Null until the user picks other dates: the current month, and its last day
+  const [customRange, setDateRange] = useState<Range | null>(null);
+  const dateRange = customRange ?? currentMonth;
+  const [customPredictionDate, setPredictionDate] = useState<string | null>(null);
+  const predictionDate = customPredictionDate ?? currentMonth.end;
+  const predictionKey = monthKeyOf(months, predictionDate);
+  const predictionMonth = monthRange(months, predictionKey);
 
   useEffect(() => {
-    if (selectedWalletId && isInitialized) {
+    if (selectedWalletId && isInitialized && monthSettings) {
       fetchData();
     }
-  }, [selectedWalletId, isInitialized, viewMode, dateRange, predictionDate]);
+  }, [selectedWalletId, isInitialized, viewMode, monthSettings, dateRange.start, dateRange.end, predictionDate]);
 
   // Latest request wins: quick successive changes (dates, mode, wallet) must not
   // let an older, slower response overwrite a newer one.
@@ -255,8 +264,13 @@ export default function Home() {
 
     const w = selectedWalletId;
     const today = format(new Date(), 'yyyy-MM-dd');
-    const monthStart = format(startOfMonth(new Date()), 'yyyy-MM-dd');
-    const monthEnd = format(endOfMonth(new Date()), 'yyyy-MM-dd');
+    const { start: monthStart, end: monthEnd } = currentMonth;
+    // Recurrences count from tomorrow on: past ones are entered as real transactions
+    const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
+    const upcomingUrl = (start: string, end: string) => {
+      const from = start > tomorrow ? start : tomorrow;
+      return from <= end ? `/api/predictions?walletId=${w}&startDate=${from}&endDate=${end}` : null;
+    };
 
     let txUrl = `/api/transactions?walletId=${w}`;
     let statsUrl = `/api/stats?walletId=${w}`;
@@ -265,18 +279,18 @@ export default function Home() {
 
     if (viewMode === 'period') {
       txUrl += `&startDate=${dateRange.start}&endDate=${dateRange.end}`;
-      // Recurring occurrences falling in the period count in its income / expenses
+      // Recurring occurrences still to come in the period count in its income / expenses
       statsUrl += `&startDate=${dateRange.start}&endDate=${dateRange.end}&includePredictions=true`;
-      predUrl = `/api/predictions?walletId=${w}&startDate=${dateRange.start}&endDate=${dateRange.end}`;
+      predUrl = upcomingUrl(dateRange.start, dateRange.end);
     } else if (viewMode === 'prediction') {
       statsUrl += `&endDate=${predictionDate}&includePredictions=true`;
       predUrl = `/api/predictions?walletId=${w}&startDate=${today}&endDate=${predictionDate}`;
-      const predDate = new Date(predictionDate);
-      monthUrl = `/api/stats?walletId=${w}&startDate=${format(startOfMonth(predDate), 'yyyy-MM-dd')}&endDate=${format(endOfMonth(predDate), 'yyyy-MM-dd')}&includePredictions=true`;
+      monthUrl = `/api/stats?walletId=${w}&startDate=${predictionMonth.start}&endDate=${predictionMonth.end}&includePredictions=true`;
     } else {
-      txUrl += `&startDate=${monthStart}&endDate=${today}`;
+      // Up to the end of the month, like its totals: some are entered ahead of time
+      txUrl += `&startDate=${monthStart}&endDate=${monthEnd}`;
       statsUrl += `&endDate=${today}&includePredictions=false`;
-      predUrl = `/api/predictions?walletId=${w}&startDate=${monthStart}&endDate=${monthEnd}`;
+      predUrl = upcomingUrl(monthStart, monthEnd);
       monthUrl = `/api/stats?walletId=${w}&startDate=${monthStart}&endDate=${monthEnd}&includePredictions=true`;
     }
 
@@ -320,18 +334,19 @@ export default function Home() {
     selectWallet(walletId);
   };
 
-  const adjustDateRange = (months: number) => {
-    const newStart = addMonths(new Date(dateRange.start), months);
-    const newEnd = addMonths(new Date(dateRange.end), months);
-    setDateRange({
-      start: format(newStart, 'yyyy-MM-dd'),
-      end: format(newEnd, 'yyyy-MM-dd'),
+  const adjustDateRange = (n: number) => {
+    // A whole month steps to the next whole month; other dates move by one month
+    const key = monthOfRange(months, dateRange);
+    setDateRange(key ? monthRange(months, shiftKey(key, n)) : {
+      start: format(addMonths(parseISO(dateRange.start), n), 'yyyy-MM-dd'),
+      end: format(addMonths(parseISO(dateRange.end), n), 'yyyy-MM-dd'),
     });
   };
 
-  const adjustPredictionDate = (months: number) => {
-    const newDate = addMonths(new Date(predictionDate), months);
-    setPredictionDate(format(newDate, 'yyyy-MM-dd'));
+  const adjustPredictionDate = (n: number) => {
+    setPredictionDate(predictionDate === predictionMonth.end
+      ? monthRange(months, shiftKey(predictionKey, n)).end
+      : format(addMonths(parseISO(predictionDate), n), 'yyyy-MM-dd'));
   };
 
   const displayedMonthlyStats = viewMode === 'period' ? stats : monthlyStats;
@@ -357,6 +372,7 @@ export default function Home() {
             is_recurring: true,
             recurrence_type: 'Mensuel',
             is_predicted: true,
+            original_transaction_id: p.original_transaction_id,
           } as Transaction;
         }),
       ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -375,14 +391,10 @@ export default function Home() {
   // dans les autres modes la liste est déjà bornée au bon intervalle.
   const monthDetailTransactions: Transaction[] =
     viewMode === 'prediction'
-      ? (() => {
-        const monthStart = format(startOfMonth(new Date(predictionDate)), 'yyyy-MM-dd');
-        const monthEnd = format(endOfMonth(new Date(predictionDate)), 'yyyy-MM-dd');
-        return mergedTransactions.filter(t => {
-          const d = t.date.substring(0, 10);
-          return d >= monthStart && d <= monthEnd;
-        });
-      })()
+      ? mergedTransactions.filter(t => {
+        const d = t.date.substring(0, 10);
+        return d >= predictionMonth.start && d <= predictionMonth.end;
+      })
       : displayedTransactions;
 
 
@@ -392,16 +404,17 @@ export default function Home() {
     : 0;
 
   // Label du titre de la section flux
+  const periodKey = monthOfRange(months, dateRange);
   const fluxTitle = viewMode === 'current'
-    ? format(new Date(), 'MMMM yyyy', { locale: fr })
+    ? monthLabel(months, currentKey)
     : viewMode === 'prediction'
-      ? `Prévisions · ${format(new Date(predictionDate), 'MMMM yyyy', { locale: fr })}`
+      ? `Prévisions · ${monthLabel(months, predictionKey)}`
+      : periodKey
+        ? monthLabel(months, periodKey)
       : `Du ${format(new Date(dateRange.start), 'd MMM yyyy', { locale: fr })} au ${format(new Date(dateRange.end), 'd MMM yyyy', { locale: fr })}`;
 
   // Label du titre du bloc dépliable flux
-  const calcFluxTitle = viewMode === 'prediction'
-    ? `Détail du calcul · ${format(new Date(predictionDate), 'MMMM yyyy', { locale: fr })}`
-    : `Détail du calcul · ${format(new Date(), 'MMMM yyyy', { locale: fr })}`;
+  const calcFluxTitle = `Détail du calcul · ${monthLabel(months, viewMode === 'prediction' ? predictionKey : currentKey)}`;
 
   const header = (
     <AppHeader
@@ -498,6 +511,12 @@ export default function Home() {
           <div>
             <p className="eyebrow mb-1">Tableau de bord</p>
             <h1 className="text-2xl font-semibold first-letter:uppercase">{fluxTitle}</h1>
+            {viewMode === 'current' && monthSettings && (
+              <button type="button" onClick={() => setShowMonthStart(currentKey)} className="-ml-1 mt-0.5 inline-flex min-h-10 items-center gap-1.5 rounded-md px-1 text-sm text-fg-muted transition-colors hover:text-fg sm:min-h-8">
+                <CalendarCheck className="h-4 w-4" aria-hidden />
+                Régler le début du mois
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -512,7 +531,7 @@ export default function Home() {
                     const start = e.target.value;
                     if (!start) return;
                     // Start after the end (e.g. a future month): the end moves to the end of that month
-                    setDateRange((r) => ({ start, end: start > r.end ? format(endOfMonth(parseISO(start)), 'yyyy-MM-dd') : r.end }));
+                    setDateRange({ start, end: start > dateRange.end ? monthRange(months, monthKeyOf(months, start)).end : dateRange.end });
                   }}
                   className="field h-9 w-auto !py-1"
                 />
@@ -525,7 +544,7 @@ export default function Home() {
                     const end = e.target.value;
                     if (!end) return;
                     // End before the start: the start moves to the beginning of that month
-                    setDateRange((r) => ({ start: end < r.start ? format(startOfMonth(parseISO(end)), 'yyyy-MM-dd') : r.start, end }));
+                    setDateRange({ start: end < dateRange.start ? monthRange(months, monthKeyOf(months, end)).start : dateRange.start, end });
                   }}
                   className="field h-9 w-auto !py-1"
                 />
@@ -535,7 +554,7 @@ export default function Home() {
             {viewMode === 'prediction' && (
               <div className="flex items-center gap-2">
                 <label htmlFor="prediction-date" className="text-sm text-fg-muted">Solde prévu au</label>
-                <input id="prediction-date" type="date" value={predictionDate} onChange={(e) => setPredictionDate(e.target.value)} min={format(new Date(), 'yyyy-MM-dd')} className="field h-9 w-auto !py-1" />
+                <input id="prediction-date" type="date" value={predictionDate} onChange={(e) => e.target.value && setPredictionDate(e.target.value)} min={format(new Date(), 'yyyy-MM-dd')} className="field h-9 w-auto !py-1" />
                 <StepButtons onStep={adjustPredictionDate} />
               </div>
             )}
@@ -655,6 +674,7 @@ export default function Home() {
                     transactions={displayedTransactions}
                     onTransactionDeleted={handleTransactionDeleted}
                     onTransactionUpdated={handleTransactionDeleted}
+                    months={monthSettings}
                   />
                 </section>
 
@@ -706,6 +726,10 @@ export default function Home() {
             />
           </div>
         </Modal>
+      )}
+
+      {showMonthStart && monthSettings && (
+        <MonthStartModal months={monthSettings} monthKey={showMonthStart} onClose={() => setShowMonthStart(null)} />
       )}
 
       {walletManager}

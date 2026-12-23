@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { signOut, useSession } from 'next-auth/react';
 import ProfileModal from './ProfilModal';
 import ChangePasswordModal from './ChangePasswordModal';
@@ -113,17 +114,15 @@ export default function UserMenu() {
         )}
       </div>
 
-      {/* Modals */}
-      {showProfileModal && (
-        <ProfileModal
-          onClose={() => setShowProfileModal(false)}
-        />
+      {/* Modals (in <body>: the blurred header would keep them inside its own box) */}
+      {showProfileModal && createPortal(
+        <ProfileModal onClose={() => setShowProfileModal(false)} />,
+        document.body
       )}
 
-      {showPasswordModal && (
-        <ChangePasswordModal
-          onClose={() => setShowPasswordModal(false)}
-        />
+      {showPasswordModal && createPortal(
+        <ChangePasswordModal onClose={() => setShowPasswordModal(false)} />,
+        document.body
       )}
     </>
   );

@@ -1,7 +1,8 @@
 // app/api/predictions/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
-import { addDays, addWeeks, addMonths, addYears, isBefore, isAfter, format } from 'date-fns';
+import { isBefore, isAfter, format } from 'date-fns';
+import { nthOccurrence } from '@/lib/recurrence';
 import { requireUserId } from '@/lib/auth';
 import { canReadWallet } from '@/lib/auth/wallet-permissions';
 
@@ -18,38 +19,17 @@ interface RecurringTransaction {
   recurrence_end_date: string | null;
 }
 
-function getNextOccurrence(startDate: Date, recurrenceType: string): Date {
-  switch (recurrenceType) {
-    case 'daily':
-      return addDays(startDate, 1);
-    case 'weekly':
-      return addWeeks(startDate, 1);
-    case 'biweekly':
-      return addWeeks(startDate, 2);
-    case 'monthly':
-      return addMonths(startDate, 1);
-    case 'bimonthly':
-      return addMonths(startDate, 2);
-    case 'quarterly':
-      return addMonths(startDate, 3);
-    case 'yearly':
-      return addYears(startDate, 1);
-    default:
-      return addMonths(startDate, 1);
-  }
-}
-
 function generatePredictions(transaction: RecurringTransaction, endDate: Date): any[] {
   const predictions = [];
-  let currentDate = new Date(transaction.date);
+  const firstDate = new Date(transaction.date);
   const maxDate = transaction.recurrence_end_date
     ? new Date(transaction.recurrence_end_date)
     : endDate;
 
   const limitDate = isBefore(maxDate, endDate) ? maxDate : endDate;
 
-  while (true) {
-    currentDate = getNextOccurrence(currentDate, transaction.recurrence_type);
+  for (let n = 1; ; n++) {
+    const currentDate = nthOccurrence(firstDate, transaction.recurrence_type, n);
 
     if (isAfter(currentDate, limitDate)) {
       break;
