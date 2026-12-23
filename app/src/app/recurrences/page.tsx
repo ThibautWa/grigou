@@ -495,7 +495,7 @@ export default function RecurrencesPage() {
       {showWalletManager && (
         <WalletManager
           onClose={() => setShowWalletManager(false)}
-          onWalletCreated={() => {
+          onWalletsChanged={() => {
             // @ts-ignore
             if (window.refreshWalletSelector) window.refreshWalletSelector();
           }}

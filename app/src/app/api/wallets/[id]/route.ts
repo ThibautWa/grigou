@@ -256,7 +256,7 @@ export async function DELETE(
 
         if (wallet.is_default) {
             return NextResponse.json(
-                { error: 'Cannot delete the default wallet. Please set another wallet as default first.' },
+                { error: "Impossible de supprimer le portefeuille par défaut. Définissez d'abord un autre portefeuille par défaut." },
                 { status: 400 }
             );
         }
@@ -272,7 +272,7 @@ export async function DELETE(
         if (transactionCount > 0 && !force) {
             return NextResponse.json(
                 {
-                    error: `Cannot delete wallet with ${transactionCount} transaction(s).`,
+                    error: `Ce portefeuille contient ${transactionCount} transaction(s).`,
                     transaction_count: transactionCount,
                     can_force: true,
                 },
@@ -310,7 +310,7 @@ export async function DELETE(
         await client.query('ROLLBACK');
         console.error('Error deleting wallet:', error);
         return NextResponse.json(
-            { error: 'Failed to delete wallet' },
+            { error: 'Impossible de supprimer le portefeuille' },
             { status: 500 }
         );
     } finally {

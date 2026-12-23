@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Wallet } from '@/types/wallet';
 import { ChevronsUpDown, Settings2, Wallet as WalletIcon } from 'lucide-react';
 
@@ -22,6 +22,9 @@ export default function WalletSelector({
 }: WalletSelectorProps) {
     const [wallets, setWallets] = useState<WalletWithSharing[]>([]);
     const [loading, setLoading] = useState(true);
+    // window.refreshWalletSelector garde la première version de fetchWallets : lire la sélection à jour
+    const selectedIdRef = useRef(selectedWalletId);
+    selectedIdRef.current = selectedWalletId;
 
     useEffect(() => {
         fetchWallets();
@@ -34,8 +37,10 @@ export default function WalletSelector({
                 const data = await response.json();
                 setWallets(data);
 
-                // Si aucun portefeuille n'est sélectionné, sélectionner le portefeuille par défaut
-                if (!selectedWalletId && data.length > 0) {
+                // Aucun portefeuille sélectionné, ou il vient d'être supprimé / archivé :
+                // revenir au portefeuille par défaut
+                const selectionExists = data.some((w: Wallet) => w.id === selectedIdRef.current);
+                if (!selectionExists && data.length > 0) {
                     const defaultWallet = data.find((w: Wallet) => w.is_default) || data[0];
                     onWalletChange(defaultWallet.id);
                 }
