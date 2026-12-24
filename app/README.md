@@ -9,7 +9,7 @@ Application web de gestion de budget personnel développée avec Next.js 15 et P
 - 📅 Filtrage par période (passé et futur)
 - 📈 Statistiques détaillées (revenus, dépenses, solde)
 - 🗂️ Catégorisation des transactions
-- 🏦 Import des relevés bancaires au format OFX, sans doublons
+- 🏦 Import des relevés bancaires (OFX, ou PDF du Crédit Mutuel), sans doublons
 - 📱 Interface responsive
 
 ## 📋 Prérequis

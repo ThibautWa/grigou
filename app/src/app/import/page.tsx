@@ -11,9 +11,17 @@ import WalletManager from '@/components/WalletManager';
 import { useWallet } from '@/hooks/useWallet';
 import { dayTitle, groupByDay } from '@/lib/days';
 import { formatEUR, formatEURSigned } from '@/lib/format';
-import { OfxAccount, OfxError, decodeOfx, parseOfx } from '@/lib/ofx';
+import { OfxAccount, StatementError, decodeOfx, parseOfx } from '@/lib/ofx';
+import { parseCreditMutuel } from '@/lib/cm-statement';
+import { readPdf } from '@/lib/pdf-text';
 import { ExistingTransaction, ImportLine, buildLines, importRefs, lastAdjustment } from '@/lib/ofx-match';
 import type { Category } from '@/types/category';
+
+/** OFX file, or PDF statement of the Crédit Mutuel (told apart by content: phones may rename files) */
+async function readStatement(bytes: ArrayBuffer): Promise<OfxAccount[]> {
+  const isPdf = new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-');
+  return isPdf ? parseCreditMutuel(await readPdf(bytes)) : parseOfx(decodeOfx(bytes));
+}
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -110,6 +118,7 @@ export default function ImportPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [reading, setReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -123,18 +132,21 @@ export default function ImportPage() {
   };
 
   const readFile = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || reading) return;
     reset();
+    setReading(true);
     try {
-      if (file.size > MAX_FILE_SIZE) throw new OfxError('Ce fichier est trop volumineux (10 Mo maximum).');
-      const found = parseOfx(decodeOfx(await file.arrayBuffer())).filter((a) => a.transactions.length > 0);
-      if (found.length === 0) throw new OfxError('Ce relevé ne contient aucune opération.');
+      if (file.size > MAX_FILE_SIZE) throw new StatementError('Ce fichier est trop volumineux (10 Mo maximum).');
+      const found = (await readStatement(await file.arrayBuffer())).filter((a) => a.transactions.length > 0);
+      if (found.length === 0) throw new StatementError('Ce relevé ne contient aucune opération.');
       const usable = found.filter((a) => a.currency === 'EUR');
-      if (usable.length === 0) throw new OfxError(`Ce relevé est en ${found[0].currency}. Grigou ne gère que les comptes en euros.`);
+      if (usable.length === 0) throw new StatementError(`Ce relevé est en ${found[0].currency}. Grigou ne gère que les comptes en euros.`);
       setAccounts(usable);
       setAccountId(usable[0].id);
     } catch (e) {
-      setError(e instanceof OfxError ? e.message : 'Impossible de lire ce fichier.');
+      setError(e instanceof StatementError ? e.message : 'Impossible de lire ce fichier.');
+    } finally {
+      setReading(false);
     }
   };
 
@@ -302,17 +314,27 @@ export default function ImportPage() {
                 <FileUp className="h-5 w-5" aria-hidden />
               </span>
               {/* No `accept`: phones do not know the .ofx type and would grey the file out */}
-              <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-label="Fichier OFX" onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ''; }} />
-              <button className="btn-primary min-h-11" onClick={() => fileInput.current?.click()}>Choisir un fichier OFX</button>
+              <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-label="Relevé bancaire" onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ''; }} />
+              <button className="btn-primary min-h-11" disabled={reading} onClick={() => fileInput.current?.click()}>
+                {reading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+                {reading ? 'Lecture du relevé…' : 'Choisir un relevé'}
+              </button>
+              <p className="mt-2 text-xs text-fg-subtle">Fichier OFX, ou relevé PDF du Crédit Mutuel</p>
               <p className="mt-3 hidden text-sm text-fg-muted md:block">ou déposez-le ici</p>
               <p className="mt-4 max-w-md text-sm text-fg-muted">Vous vérifiez les opérations avant de les ajouter. Le fichier est lu sur votre appareil, il n&apos;est pas envoyé à Grigou.</p>
             </div>
             <section className="card mt-6 p-5 text-sm text-fg-muted">
-              <h2 className="card-title mb-2">Où trouver ce fichier ?</h2>
-              <p>
-                Connectez-vous au site web de votre banque (l&apos;application mobile le propose rarement) et cherchez
-                « Télécharger » ou « Exporter les opérations ». Choisissez le format <strong className="text-fg">OFX</strong>, parfois appelé <strong className="text-fg">Money</strong>.
-              </p>
+              <h2 className="card-title mb-3">Où trouver ce fichier ?</h2>
+              <dl className="space-y-3">
+                <div>
+                  <dt className="font-medium text-fg">Toutes les banques : fichier OFX</dt>
+                  <dd>Sur le site web de votre banque (l&apos;application mobile le propose rarement), cherchez « Télécharger » ou « Exporter les opérations », puis le format OFX, parfois appelé Money.</dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-fg">Crédit Mutuel : relevé PDF</dt>
+                  <dd>L&apos;extrait de compte mensuel convient aussi. Il est dans les documents de votre espace client, sur le site ou dans l&apos;application.</dd>
+                </div>
+              </dl>
             </section>
           </>
         ) : !ready ? (

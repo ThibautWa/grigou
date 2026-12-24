@@ -29,7 +29,8 @@ export interface OfxAccount {
   transactions: OfxTransaction[];
 }
 
-export class OfxError extends Error {}
+/** Problem with the file, worded for the user. */
+export class StatementError extends Error {}
 
 /** UTF-8 when the bytes are valid UTF-8, windows-1252 otherwise (headers are often wrong). */
 export function decodeOfx(bytes: ArrayBuffer): string {
@@ -74,7 +75,7 @@ export function parseDate(raw: string): string {
 }
 
 /** Banks cut NAME short and often repeat it in MEMO: keep the fuller text once. */
-function joinLabel(name: string, memo: string): string {
+export function joinLabel(name: string, memo: string): string {
   const a = name.toLowerCase();
   const b = memo.toLowerCase();
   if (!memo || a.includes(b)) return name;
@@ -84,7 +85,7 @@ function joinLabel(name: string, memo: string): string {
 
 export function parseOfx(text: string): OfxAccount[] {
   if (!/<OFX>/i.test(text)) {
-    throw new OfxError("Ce fichier n'est pas un relevé OFX. Choisissez le format « OFX » ou « Money » sur le site de votre banque.");
+    throw new StatementError("Ce fichier n'est pas un relevé OFX. Choisissez le format « OFX » ou « Money » sur le site de votre banque, ou un relevé PDF du Crédit Mutuel.");
   }
 
   const accounts = new Map<string, OfxAccount>();
@@ -118,7 +119,7 @@ export function parseOfx(text: string): OfxAccount[] {
       const date = parseDate(field(block, 'DTPOSTED'));
       // Never skip silently: a missing line would go unnoticed
       if (!Number.isFinite(amount) || !date) {
-        throw new OfxError('Une opération du fichier est illisible (date ou montant). Rien n\'a été importé.');
+        throw new StatementError('Une opération du fichier est illisible (date ou montant). Rien n\'a été importé.');
       }
       if (amount === 0) continue; // information lines
       const name = field(block, 'NAME');
