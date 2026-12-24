@@ -18,13 +18,13 @@ import InvitationsList from '@/components/InvitationsList';
 import BalanceAdjuster from '@/components/BalanceAdjuster';
 import AppHeader from '@/components/layout/AppHeader';
 import UpcomingRecurring from '@/components/recurring/UpcomingRecurring';
-import { MonthStartModal } from '@/components/MonthStart';
+import { LatePayCard, MonthStartModal, PayDayQuestion, usualMonth } from '@/components/MonthStart';
 import { useWallet } from '@/hooks/useWallet';
-import { useMonthStart } from '@/hooks/useMonthStart';
+import { refreshMonthStart, useMonthStart } from '@/hooks/useMonthStart';
 import { formatEUR } from '@/lib/format';
 import { groupByDay } from '@/lib/days';
 import { toDay, ymd } from '@/lib/recurrence';
-import { DEFAULT_MONTHS, Range, addDaysYmd, monthKeyOf, monthLabel, monthOfRange, monthRange, shiftKey } from '@/lib/period';
+import { DEFAULT_MONTHS, Range, addDaysYmd, monthKeyOf, monthLabel, monthOfRange, monthRange, shiftKey, usualStart } from '@/lib/period';
 import { CategoryLabel, SortHeader, useTransactionSort } from '@/components/sortable';
 
 interface PredictedTransaction {
@@ -327,8 +327,11 @@ export default function Home() {
     }
   };
 
-  const handleTransactionAdded = () => fetchData();
-  const handleTransactionDeleted = () => fetchData();
+  const handleTransactionAdded = () => {
+    fetchData();
+    refreshMonthStart().catch((error) => console.error('Error loading month settings:', error));
+  };
+  const handleTransactionDeleted = handleTransactionAdded;
 
   const handleInvitationAccepted = (walletId: number) => {
     // @ts-ignore
@@ -509,15 +512,20 @@ export default function Home() {
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6 md:py-8">
         <InvitationsList onInvitationAccepted={handleInvitationAccepted} />
 
+        {monthSettings && !monthSettings.chosen && <PayDayQuestion guess={monthSettings.payDayGuess} />}
+        {monthSettings?.latePay && <LatePayCard day={monthSettings.day} pay={monthSettings.latePay} />}
+
         {/* Page title + view mode */}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="eyebrow mb-1">Tableau de bord</p>
             <h1 className="text-2xl font-semibold first-letter:uppercase">{fluxTitle}</h1>
-            {viewMode === 'current' && monthSettings && (
+            {viewMode === 'current' && monthSettings?.chosen && (
               <button type="button" onClick={() => setShowMonthStart(currentKey)} className="-ml-1 mt-0.5 inline-flex min-h-10 items-center gap-1.5 rounded-md px-1 text-sm text-fg-muted transition-colors hover:text-fg sm:min-h-8">
                 <CalendarCheck className="h-4 w-4" aria-hidden />
-                Régler le début du mois
+                <span>
+                  {currentMonth.start === usualStart(months.day, currentKey) ? 'Mois' : 'D’habitude'} {usualMonth(months.day)} · <span className="font-medium text-accent">Modifier</span>
+                </span>
               </button>
             )}
           </div>

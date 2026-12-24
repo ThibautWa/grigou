@@ -5,8 +5,6 @@ import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { format } from 'date-fns';
 import CategorySelector from './CategorySelector';
 import CategoryManager from './CategoryManager';
-import { MonthLabelField } from './MonthStart';
-import { hasMonthLabel, setMonthLabel, useMonthStart } from '@/hooks/useMonthStart';
 
 interface Transaction {
     id: number;
@@ -44,12 +42,6 @@ export default function EditTransactionModal({
             ? format(new Date(transaction.recurrence_end_date), 'yyyy-MM-dd')
             : '',
     });
-
-    // « Début de mois »: null until the user touches the box
-    const { months } = useMonthStart();
-    const labelled = hasMonthLabel(months, transaction.id);
-    const [opensMonth, setOpensMonth] = useState<boolean | null>(null);
-    const canOpenMonth = formData.type === 'income' && (!formData.is_recurring || formData.recurrence_type === 'monthly');
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -99,14 +91,6 @@ export default function EditTransactionModal({
             if (!response.ok) {
                 const errorData = await response.json();
                 throw new Error(errorData.error || 'Erreur lors de la mise à jour');
-            }
-
-            const wanted = canOpenMonth && (opensMonth ?? labelled);
-            const recurrenceChanged = formData.is_recurring !== (transaction.is_recurring || false);
-            if (labelled && (!wanted || recurrenceChanged)) await setMonthLabel(transaction.id, false);
-            // Also when the date changed: it may now open another month
-            if (wanted && (!labelled || recurrenceChanged || formData.date !== format(new Date(transaction.date), 'yyyy-MM-dd'))) {
-                await setMonthLabel(transaction.id, true);
             }
 
             onUpdated();
@@ -335,12 +319,6 @@ export default function EditTransactionModal({
                                             )}
                                         </p>
                                     </div>
-                                </div>
-                            )}
-
-                            {canOpenMonth && months && (
-                                <div className="border-t border-line pt-4">
-                                    <MonthLabelField checked={opensMonth ?? labelled} onChange={setOpensMonth} recurring={formData.is_recurring} />
                                 </div>
                             )}
                         </div>
