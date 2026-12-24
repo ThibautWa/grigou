@@ -109,9 +109,39 @@ async function encryptExisting() {
   }
 }
 
+/** The way back, before going to an older version: DECRYPT_DATA=1 makes everything readable again, then stops. */
+async function decryptAll() {
+  const db = new Client({ connectionString: process.env.DATABASE_URL, types });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query('SELECT pg_advisory_xact_lock($1)', [LOCK]);
+    if (await checkKey(db)) throw new Error('This database is not encrypted');
+    await db.query(`SET LOCAL session_replication_role = replica`);
+    for (const [table, column] of COLUMNS) {
+      const { rows } = await db.query(`SELECT id, ${column} AS value FROM ${table} WHERE ${column} LIKE '${PREFIX}%'`);
+      await db.query(
+        `UPDATE ${table} AS t SET ${column} = v.value FROM unnest($1::int[], $2::text[]) AS v(id, value) WHERE t.id = v.id`,
+        [rows.map((r) => r.id), rows.map((r) => decrypt(r.value))]
+      );
+    }
+    // Next start with encryption: as the first time
+    await db.query('UPDATE users SET email_index = NULL');
+    await db.query('DELETE FROM encryption_check');
+    await db.query('COMMIT');
+    console.log('Encryption: everything is readable again. Start the older version now.');
+  } finally {
+    await db.end(); // an open transaction is rolled back
+  }
+}
+
 /** Better no site than one that mixes readable and encrypted data. */
 export async function encryptExistingOrExit() {
   try {
+    if (process.env.DECRYPT_DATA === '1') {
+      await decryptAll();
+      process.exit(0);
+    }
     await encryptExisting();
   } catch (error) {
     console.error('Encryption: the server cannot start.', error);

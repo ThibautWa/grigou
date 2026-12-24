@@ -87,6 +87,8 @@ Les emails, noms, libellés, noms de portefeuilles et de catégories personnelle
   `DATA_KEY_FILE` ; en production `/home/oltyx/.grigou/data.key`, hors du dépôt et de la base.
   **Clé perdue = données perdues.** Ne jamais la ranger avec une sauvegarde de la base.
 - L'application refuse de démarrer si la clé manque ou n'est pas celle de la base.
+- **Revenir à une version sans chiffrement** : lancer d'abord le site une fois avec `DECRYPT_DATA=1`
+  (il déchiffre tout, puis s'arrête), et ensuite seulement l'ancienne version.
 
 ## 📊 Utilisation
 
