@@ -39,6 +39,12 @@ services:
       - SMTP_FROM=${SMTP_FROM}
       - SMTP_FROM_NAME=${SMTP_FROM_NAME}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
+      - DATA_KEY_FILE=/run/secrets/data_key
+
+    # Clé de chiffrement des données : hors du dépôt, de la base et des sauvegardes.
+    # Sans elle, les données chiffrées sont perdues.
+    volumes:
+      - ${DATA_KEY_PATH:-/home/oltyx/.grigou/data.key}:/run/secrets/data_key:ro
 
     expose:
       - "3000"

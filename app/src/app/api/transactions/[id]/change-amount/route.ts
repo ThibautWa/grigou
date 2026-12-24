@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { subDays } from 'date-fns';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet } from '@/lib/auth/wallet-permissions';
 import { firstOccurrenceOnOrAfter, ymd } from '@/lib/recurrence';
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
          (wallet_id, type, amount, description, category_id, date, is_recurring, recurrence_type, recurrence_end_date)
        VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8)
        RETURNING id`,
-      [tx.wallet_id, tx.type, amount, tx.description, tx.category_id, ymd(first), tx.recurrence_type, tx.recurrence_end_date]
+      [tx.wallet_id, tx.type, amount, encrypt(tx.description), tx.category_id, ymd(first), tx.recurrence_type, tx.recurrence_end_date]
     );
     // The « Début de mois » label follows the pay to its new series
     await client.query('UPDATE users SET month_start_transaction_id = $1 WHERE month_start_transaction_id = $2', [created.rows[0].id, tx.id]);

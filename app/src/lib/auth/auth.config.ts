@@ -21,7 +21,7 @@ export const authConfig: NextAuthConfig = {
         || nextUrl.pathname === '/reset-password';
 
       // Routes API publiques
-      const publicApiRoutes = ['/api/auth'];
+      const publicApiRoutes = ['/api/auth', '/api/health'];
       const isPublicApiRoute = publicApiRoutes.some(route =>
         nextUrl.pathname.startsWith(route)
       );

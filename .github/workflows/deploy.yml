@@ -107,6 +107,11 @@ jobs:
             # ---- Application: build while the site keeps running, then swap ---
             if [ -n "$APP_CHANGED" ] || [ "$OLD" = "$NEW" ]; then
               set -a; source .env.production; set +a
+
+              # Without its data key the new version would refuse to start: stop here, site untouched
+              if ! grep -qE '^[0-9a-f]{64}$' "${DATA_KEY_PATH:-/home/oltyx/.grigou/data.key}"; then
+                echo "Data key missing or invalid: nothing deployed"; exit 1
+              fi
               mkdir -p backups
               BACKUP_FILE="backups/db-backup-$(date +%Y%m%d-%H%M%S).sql"
               if docker exec grigou_db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > "$BACKUP_FILE"; then

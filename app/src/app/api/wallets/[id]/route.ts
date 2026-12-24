@@ -1,13 +1,10 @@
 // app/api/wallets/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { Pool } from 'pg';
+import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { UpdateWalletDto } from '@/types/wallet';
 import { requireUserId } from '@/lib/auth';
 import { requireWalletAccess, isWalletOwner } from '@/lib/auth/wallet-permissions';
-
-const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-});
 
 interface RouteParams {
     params: Promise<{ id: string }>;
@@ -131,12 +128,12 @@ export async function PATCH(
                 );
             }
             updates.push(`name = $${paramIndex++}`);
-            values.push(body.name.trim());
+            values.push(encrypt(body.name.trim()));
         }
 
         if (body.description !== undefined) {
             updates.push(`description = $${paramIndex++}`);
-            values.push(body.description || null);
+            values.push(encrypt(body.description || null));
         }
 
         if (body.initial_balance !== undefined) {

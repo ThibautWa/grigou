@@ -74,6 +74,20 @@ En local, les variables sont lues depuis `app/.env.local` (voir `docker-compose.
 - **POSTGRES_PASSWORD** : Mot de passe (par défaut: `grigou_password`)
 - **POSTGRES_DB** : Nom de la base de données (par défaut: `grigou_db`)
 
+## 🔐 Chiffrement des données
+
+Les emails, noms, libellés, noms de portefeuilles et de catégories personnelles sont chiffrés
+(AES-256-GCM) par l'application avant d'être écrits : voir `src/lib/crypto.ts`.
+
+- **Lire** : rien à faire, `src/lib/db.ts` déchiffre toute valeur qui commence par `enc:v1:`.
+- **Écrire** : passer la valeur par `encrypt()`. Une valeur oubliée est chiffrée au démarrage suivant.
+- **Chercher** : impossible en SQL (`LIKE`, `LOWER`, `ORDER BY`, `GROUP BY`) ; un compte se retrouve
+  par `email_index`, avec `emailIndex()`.
+- **La clé** : 64 caractères hexadécimaux (`openssl rand -hex 32`), dans le fichier donné par
+  `DATA_KEY_FILE` ; en production `/home/oltyx/.grigou/data.key`, hors du dépôt et de la base.
+  **Clé perdue = données perdues.** Ne jamais la ranger avec une sauvegarde de la base.
+- L'application refuse de démarrer si la clé manque ou n'est pas celle de la base.
+
 ## 📊 Utilisation
 
 1. **Ajouter une transaction** :

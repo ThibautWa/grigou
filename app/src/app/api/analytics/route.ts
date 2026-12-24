@@ -354,9 +354,19 @@ export async function GET(request: NextRequest) {
                 income: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
             } = { outcome: [], income: [] };
 
-            const totals = { income: 0, outcome: 0 };
-            for (const row of catResult.rows) totals[row.type as 'income' | 'outcome'] += row.total;
+            // The same name encrypted twice gives two different values: the database cannot group them all
+            const byName = new Map<string, any>();
             for (const row of catResult.rows) {
+                const key = JSON.stringify([row.category, row.icon, row.color, row.type]);
+                const same = byName.get(key);
+                if (!same) byName.set(key, row);
+                else { same.total += row.total; same.recurring += row.recurring; }
+            }
+            const rows = Array.from(byName.values()).sort((a, b) => b.total - a.total);
+
+            const totals = { income: 0, outcome: 0 };
+            for (const row of rows) totals[row.type as 'income' | 'outcome'] += row.total;
+            for (const row of rows) {
                 const t = totals[row.type as 'income' | 'outcome'] || 1;
                 categoryBreakdown[row.type as 'income' | 'outcome'].push({
                     category: row.category,

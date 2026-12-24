@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import pool from '@/lib/db';
+import { emailIndex } from '@/lib/crypto';
 import { hashPassword } from './password';
 import { normalizeEmail } from './validation';
 import { sendPasswordResetEmail } from '@/lib/email/email-service';
@@ -38,14 +39,11 @@ export async function requestPasswordReset(
         // Chercher l'utilisateur
         // Chercher l'utilisateur
         const userResult = await client.query(
-            'SELECT id, first_name, email, is_active FROM users WHERE email = $1',
-            [normalizedEmail]
+            'SELECT id, first_name, email, is_active FROM users WHERE email_index = $1',
+            [emailIndex(normalizedEmail)]
         );
 
-        console.log('🔍 Reset demandé pour:', normalizedEmail, '→ trouvé:', userResult.rows.length > 0);
-
         if (userResult.rows.length === 0 || !userResult.rows[0].is_active) {
-            console.log('⚠️ Utilisateur non trouvé ou inactif, pas d\'envoi email');
             return { success: true };
         }
 
@@ -64,10 +62,9 @@ export async function requestPasswordReset(
 
             // Log d'audit
             await client.query(
-                `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, ip_address, user_agent, details)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                [user.id, 'PASSWORD_RESET_RATE_LIMITED', 'user', user.id, ipAddress, userAgent,
-                JSON.stringify({ email: normalizedEmail })]
+                `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, ip_address, user_agent)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+                [user.id, 'PASSWORD_RESET_RATE_LIMITED', 'user', user.id, ipAddress, userAgent]
             );
 
             return { success: true };
@@ -95,10 +92,9 @@ export async function requestPasswordReset(
 
         // Log d'audit
         await client.query(
-            `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, ip_address, user_agent, details)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-            [user.id, 'PASSWORD_RESET_REQUESTED', 'user', user.id, ipAddress, userAgent,
-            JSON.stringify({ email: normalizedEmail })]
+            `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, ip_address, user_agent)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+            [user.id, 'PASSWORD_RESET_REQUESTED', 'user', user.id, ipAddress, userAgent]
         );
 
         // Envoyer l'email (en arrière-plan, ne pas bloquer la réponse)
