@@ -121,12 +121,13 @@ export default function TransactionList({
     const opened = openedMonth(transaction);
     return (
       <tr key={transaction.id} className="group transition-colors hover:bg-surface-2">
-        <td className="px-5 py-3">
+        <td className="py-3 pl-4 pr-2 sm:px-5">
           <div className="flex min-w-0 flex-col">
-            <span className="font-medium text-fg break-words">
+            {/* Bank labels hold long references without spaces */}
+            <span className="font-medium text-fg [overflow-wrap:anywhere]">
               {transaction.description || <span className="font-normal italic text-fg-subtle">Sans description</span>}
             </span>
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-subtle">
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-subtle [overflow-wrap:anywhere]">
               {!byDay && <span className="sm:hidden">{format(new Date(transaction.date), 'd MMM', { locale: fr })}</span>}
               {opened && <MonthBadge onClick={() => setMovingMonth(opened)} />}
               {categoryName && <span className="md:hidden">{categoryName}</span>}
@@ -146,10 +147,10 @@ export default function TransactionList({
         <td className="hidden whitespace-nowrap px-3 py-3 text-fg-muted sm:table-cell">
           {format(new Date(transaction.date), 'd MMM yyyy', { locale: fr })}
         </td>
-        <td className={`amount whitespace-nowrap px-3 py-3 text-right ${isIncome ? 'text-positive' : 'text-fg'}`}>
+        <td className={`amount whitespace-nowrap px-2 py-3 sm:px-3 text-right ${isIncome ? 'text-positive' : 'text-fg'}`}>
           {isIncome ? '+' : '−'}{formatEUR(transaction.amount)}
         </td>
-        <td className="px-3 py-3">
+        <td className="py-3 pl-0 pr-2 sm:px-3">
           {predicted ? (
             <div className="flex justify-end md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100">
               <Link href="/recurrences" className="btn-icon h-10 w-10 sm:h-8 sm:w-8" title="Modifier la récurrence" aria-label="Modifier la récurrence">
@@ -191,15 +192,16 @@ export default function TransactionList({
 
   return (
     <>
-      <div className="overflow-x-auto">
+      {/* relative: keeps the hidden texts of the table inside it, they would widen the page */}
+      <div className="relative overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-line text-xs text-fg-subtle">
-              <SortHeader label="Opération" column="description" sort={sort} onSort={toggle} className="px-5 py-2.5" />
+              <SortHeader label="Opération" column="description" sort={sort} onSort={toggle} className="py-2.5 pl-4 pr-2 sm:px-5" />
               <SortHeader label="Catégorie" column="category" sort={sort} onSort={toggle} className="hidden px-3 py-2.5 md:table-cell" />
               <SortHeader label="Date" column="date" sort={sort} onSort={toggle} className="hidden px-3 py-2.5 sm:table-cell" />
-              <SortHeader label="Montant" column="amount" sort={sort} onSort={toggle} align="right" className="px-3 py-2.5" />
-              <th scope="col" className="w-20 px-3 py-2.5"><span className="sr-only">Actions</span></th>
+              <SortHeader label="Montant" column="amount" sort={sort} onSort={toggle} align="right" className="px-2 py-2.5 sm:px-3" />
+              <th scope="col" className="w-10 py-2.5 pl-0 pr-2 sm:w-20 sm:px-3"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           {byDay ? (
@@ -207,7 +209,7 @@ export default function TransactionList({
               <tbody key={key} className="divide-y divide-line border-t border-line-strong first-of-type:border-t-0">
                 <tr className="bg-surface-2">
                   {/* The day's total stays next to the date, out of the amount column: it is not a transaction */}
-                  <th scope="rowgroup" colSpan={5} className="px-5 py-2 text-left text-xs font-semibold text-fg">
+                  <th scope="rowgroup" colSpan={5} className="px-4 sm:px-5 py-2 text-left text-xs font-semibold text-fg">
                     {dayTitle(day)}
                     {items.length > 1 && (
                       <span className="ml-2 inline-block whitespace-nowrap font-normal tabular-nums text-fg-subtle">

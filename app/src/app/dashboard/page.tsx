@@ -540,7 +540,7 @@ export default function Home() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
             {viewMode === 'period' && (
               <div className="flex flex-wrap items-center gap-2">
                 {/* The range can't be inverted: moving one bound past the other moves it too (any date, past or future) */}
@@ -573,18 +573,18 @@ export default function Home() {
               </div>
             )}
             {viewMode === 'prediction' && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="prediction-date" className="text-sm text-fg-muted">Solde prévu au</label>
                 <input id="prediction-date" type="date" value={predictionDate} onChange={(e) => e.target.value && setPredictionDate(e.target.value)} min={format(new Date(), 'yyyy-MM-dd')} className="field h-9 w-auto !py-1" />
                 <StepButtons onStep={adjustPredictionDate} />
               </div>
             )}
 
-            <div className="segmented" role="group" aria-label="Mode d'affichage">
+            <div className="segmented max-w-full overflow-x-auto" role="group" aria-label="Mode d'affichage">
               {MODES.map(({ value, label, Icon }) => (
                 <button key={value} type="button" aria-pressed={viewMode === value} onClick={() => setViewMode(value)}>
-                  <Icon className="h-4 w-4" aria-hidden />
-                  {label}
+                  <Icon className="hidden h-4 w-4 sm:block" aria-hidden />
+                  <span className="whitespace-nowrap">{label}</span>
                 </button>
               ))}
             </div>
@@ -704,7 +704,7 @@ export default function Home() {
                 <section className="card min-w-0" aria-labelledby="history-title">
                   <div className="card-header">
                     <h2 id="history-title" className="card-title">Transactions</h2>
-                    <span className="ml-auto text-xs text-fg-subtle">{mergedTransactions.length} opération{mergedTransactions.length > 1 ? 's' : ''}</span>
+                    <span className="ml-auto hidden whitespace-nowrap text-xs text-fg-subtle min-[380px]:inline">{mergedTransactions.length} opération{mergedTransactions.length > 1 ? 's' : ''}</span>
                     <Link href="/import" className="btn-secondary -my-1.5 min-h-10 sm:min-h-0 sm:py-1.5" title="Importer un relevé bancaire">
                       <FileUp className="h-4 w-4" aria-hidden />
                       Importer

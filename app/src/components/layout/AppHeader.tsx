@@ -56,12 +56,12 @@ export default function AppHeader({ actions }: { actions?: ReactNode }) {
               key={href}
               href={href}
               aria-current={active ? 'page' : undefined}
-              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap py-2.5 text-sm font-medium ${
+              className={`flex min-w-0 flex-auto items-center justify-center gap-1.5 whitespace-nowrap px-1 py-2.5 text-sm font-medium ${
                 active ? 'border-b-2 border-accent text-fg' : 'text-fg-muted'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden />
-              {short}
+              <span className="truncate">{short}</span>
             </Link>
           );
         })}

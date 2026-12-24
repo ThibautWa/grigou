@@ -122,7 +122,7 @@ export default function LandingClient({ footer }: { footer: ReactNode }) {
 
             {/* Header */}
             <header className="sticky top-0 z-40 border-b border-line/70 bg-canvas/80 backdrop-blur">
-                <div className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-4 md:px-6">
+                <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4 sm:gap-8 md:px-6">
                     <Logo href="/" />
                     <nav className="hidden items-center gap-6 text-sm text-fg-muted md:flex" aria-label="Sections">
                         <a href="#fonctionnalites" className="hover:text-fg">Fonctionnalités</a>
@@ -134,7 +134,7 @@ export default function LandingClient({ footer }: { footer: ReactNode }) {
                     <div className="ml-auto flex items-center gap-1.5">
                         <ThemeIconButton />
                         <Link href="/login" className="btn-ghost hidden sm:inline-flex">Se connecter</Link>
-                        <Link href="/register" className="btn-primary">Créer un compte</Link>
+                        <Link href="/register" className="btn-primary whitespace-nowrap !px-2.5 sm:!px-4">Créer un compte</Link>
                     </div>
                 </div>
             </header>
