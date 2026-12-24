@@ -86,7 +86,15 @@ jobs:
             # ---- Code ----------------------------------------------------------
             OLD=$(git rev-parse HEAD)
             git fetch origin
+            # .env.production holds the real secrets and lives on the server only. Older
+            # commits track it: keep the server's copy whatever the checkout does to it.
+            ENV_COPY=$(mktemp)
+            cp .env.production "$ENV_COPY"
+            restore_env() { [ ! -f "$ENV_COPY" ] || { install -m 600 "$ENV_COPY" .env.production && rm -f "$ENV_COPY"; }; }
+            trap restore_env EXIT
+            git update-index --no-skip-worktree .env.production 2>/dev/null || true
             git reset --hard origin/main
+            restore_env
             NEW=$(git rev-parse HEAD)
             echo "Code: ${OLD:0:7} -> ${NEW:0:7}"
             CHANGED=$(git diff --name-only "$OLD" "$NEW" || true)
