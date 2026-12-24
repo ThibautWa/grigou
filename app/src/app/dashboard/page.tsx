@@ -201,6 +201,7 @@ export default function Home() {
   const [monthlyStats, setMonthlyStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true); // first load only
   const [refreshing, setRefreshing] = useState(false);
+  const [loadedMode, setLoadedMode] = useState<ViewMode | null>(null); // mode the data on screen was loaded for
   const [showWalletManager, setShowWalletManager] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>('current');
@@ -285,8 +286,7 @@ export default function Home() {
     } else if (viewMode === 'prediction') {
       txUrl += `&endDate=${predictionDate}`;
       statsUrl += `&endDate=${predictionDate}&includePredictions=true`;
-      // Same rule as the balance: today's occurrences only count when looking past today
-      predUrl = predictionDate > today ? `/api/predictions?walletId=${w}&startDate=${today}&endDate=${predictionDate}` : null;
+      predUrl = upcomingUrl(today, predictionDate);
     } else {
       // Up to the end of the month, like its totals: some are entered ahead of time
       txUrl += `&startDate=${monthStart}&endDate=${monthEnd}`;
@@ -311,6 +311,7 @@ export default function Home() {
         getJson('/api/categories'),
       ]);
       if (id !== requestId.current) return; // a newer request is on its way
+      setLoadedMode(viewMode);
       setTransactions(tx ?? []);
       setStats(st);
       setPredictions(pred ?? []);
@@ -577,7 +578,8 @@ export default function Home() {
           <div className="pointer-events-none fixed inset-x-0 top-14 z-30 h-0.5 animate-pulse bg-accent/70" role="progressbar" aria-label="Mise à jour" />
         )}
 
-        {loading ? (
+        {/* Another mode's data would give a wrong current balance in the forecast */}
+        {loading || (viewMode === 'prediction' && loadedMode !== 'prediction') ? (
           <Spinner label="Chargement des données…" />
         ) : (
           <>

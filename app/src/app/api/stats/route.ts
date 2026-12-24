@@ -163,6 +163,9 @@ export async function GET(request: NextRequest) {
 
     const effectiveEndDate = endDate || format(new Date(), 'yyyy-MM-dd');
     const today = format(new Date(), 'yyyy-MM-dd');
+    // Recurrences count from tomorrow on: occurrences up to today are entered as
+    // real transactions, counting both would double them (same rule as Analyses)
+    const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
 
     // 1. Récupérer le solde initial du wallet
     const walletQuery = `SELECT initial_balance FROM wallets WHERE id = $1`;
@@ -208,7 +211,7 @@ export async function GET(request: NextRequest) {
     // 3. Ajouter les prédictions récurrentes FUTURES (après aujourd'hui jusqu'à endDate)
     if (includePredictions && effectiveEndDate > today) {
       try {
-        const futurePredictions = await getPredictions(walletIdNum, today, effectiveEndDate);
+        const futurePredictions = await getPredictions(walletIdNum, tomorrow, effectiveEndDate);
 
         futurePredictions.forEach((pred) => {
           if (pred.type === 'income') {
@@ -228,9 +231,6 @@ export async function GET(request: NextRequest) {
     //    (section "Prévisions du mois")
     if (includePredictions && startDate && endDate) {
       try {
-        // Only what is still to come: past occurrences are entered as real
-        // transactions, counting both would double them (same rule as Analyses)
-        const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
         const from = startDate > tomorrow ? startDate : tomorrow;
         const periodPredictions = from <= endDate ? await getPredictions(walletIdNum, from, endDate) : [];
 
