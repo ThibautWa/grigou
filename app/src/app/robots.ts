@@ -5,7 +5,7 @@ export default function robots(): MetadataRoute.Robots {
         rules: {
             userAgent: '*',
             allow: '/',
-            disallow: ['/dashboard', '/analytics', '/recurrences', '/api/'],
+            disallow: ['/dashboard', '/analytics', '/recurrences', '/import', '/api/'],
         },
         sitemap: 'https://grigou.fr/sitemap.xml',
         host: 'https://grigou.fr',
