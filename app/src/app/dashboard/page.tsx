@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import { format, addDays, addMonths, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import {
   CalendarCheck, CalendarClock, CalendarRange, ChevronDown, ChevronLeft, ChevronRight,
-  Clock, Loader2, Plus, TrendingDown, TrendingUp, Wallet as WalletIcon,
+  Clock, FileUp, Loader2, Plus, TrendingDown, TrendingUp, Wallet as WalletIcon,
 } from 'lucide-react';
 import TransactionForm from '@/components/TransactionForm';
 import Modal from '@/components/Modal';
@@ -668,7 +669,11 @@ export default function Home() {
                 <section className="card min-w-0" aria-labelledby="history-title">
                   <div className="card-header">
                     <h2 id="history-title" className="card-title">Transactions</h2>
-                    <span className="text-xs text-fg-subtle">{displayedTransactions.length} opération{displayedTransactions.length > 1 ? 's' : ''}</span>
+                    <span className="ml-auto text-xs text-fg-subtle">{displayedTransactions.length} opération{displayedTransactions.length > 1 ? 's' : ''}</span>
+                    <Link href="/import" className="btn-secondary -my-1.5 min-h-10 sm:min-h-0 sm:py-1.5" title="Importer un relevé bancaire">
+                      <FileUp className="h-4 w-4" aria-hidden />
+                      Importer
+                    </Link>
                   </div>
                   <TransactionList
                     transactions={displayedTransactions}

@@ -9,6 +9,7 @@ Application web de gestion de budget personnel développée avec Next.js 15 et P
 - 📅 Filtrage par période (passé et futur)
 - 📈 Statistiques détaillées (revenus, dépenses, solde)
 - 🗂️ Catégorisation des transactions
+- 🏦 Import des relevés bancaires (OFX, ou PDF du Crédit Mutuel), sans doublons
 - 📱 Interface responsive
 
 ## 📋 Prérequis
@@ -60,6 +61,7 @@ La base de données PostgreSQL est automatiquement initialisée avec :
 | date          | DATE          | Date de la transaction         |
 | created_at    | TIMESTAMP     | Date de création               |
 | updated_at    | TIMESTAMP     | Date de modification           |
+| import_ref    | CHAR(64)      | Empreinte de l'opération bancaire importée (NULL si saisie à la main) |
 
 ## 🔧 Configuration
 
