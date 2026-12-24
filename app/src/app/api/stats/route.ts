@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { Movement, addMoney, totals } from '@/lib/money';
 import { addDays, isBefore, isAfter, format } from 'date-fns';
 import { nthOccurrence } from '@/lib/recurrence';
 import { requireUserId } from '@/lib/auth';
@@ -141,18 +142,12 @@ export async function GET(request: NextRequest) {
     }
 
     // Totaux des transactions réelles pour la période
-    const totalsQuery = `
-      SELECT 
-        COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as total_income,
-        COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount ELSE 0 END), 0) as total_outcome
-      FROM transactions
-      ${whereClause}
-    `;
-    const totalsResult = await pool.query(totalsQuery, params);
-    const totals = totalsResult.rows[0];
+    // (amounts are encrypted: they are added up here, not by the database)
+    const periodResult = await pool.query(`SELECT type, amount FROM transactions ${whereClause}`, params);
+    const periodTotals = totals(periodResult.rows);
 
-    let periodIncome = parseFloat(totals.total_income);
-    let periodOutcome = parseFloat(totals.total_outcome);
+    let periodIncome = periodTotals.income;
+    let periodOutcome = periodTotals.outcome;
 
     // ============================================
     // CALCUL DU SOLDE CUMULÉ
@@ -171,39 +166,17 @@ export async function GET(request: NextRequest) {
       ? parseFloat(walletResult.rows[0].initial_balance)
       : 0;
 
-    // 2. Transactions réelles jusqu'à aujourd'hui (passé)
-    const allTransactionsQuery = `
-  SELECT 
-    COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as total_income,
-    COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount ELSE 0 END), 0) as total_outcome
-  FROM transactions
-  WHERE wallet_id = $1 AND date <= $2
-`;
-    // For a period ending in the past, the balance is the one on its last day
-    const realCutoff = effectiveEndDate < today ? effectiveEndDate : today;
-    const allTransactionsResult = await pool.query(allTransactionsQuery, [walletIdNum, realCutoff]);
-    const allTotals = allTransactionsResult.rows[0];
-
-    cumulativeIncome = parseFloat(allTotals.total_income);
-    cumulativeOutcome = parseFloat(allTotals.total_outcome);
-
-    // 2b. Transactions réelles futures (saisies manuellement après aujourd'hui)
-    //     jusqu'à endDate — elles sont réelles donc on les inclut toujours
-    if (effectiveEndDate > today) {
-      const futureRealQuery = `
-    SELECT 
-      COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as total_income,
-      COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount ELSE 0 END), 0) as total_outcome
-    FROM transactions
-    WHERE wallet_id = $1 AND date > $2 AND date <= $3
-  `;
-      const futureRealResult = await pool.query(futureRealQuery, [walletIdNum, today, effectiveEndDate]);
-      const futureRealTotals = futureRealResult.rows[0];
-      cumulativeIncome += parseFloat(futureRealTotals.total_income);
-      cumulativeOutcome += parseFloat(futureRealTotals.total_outcome);
-    }
-
-    cumulativeBalance = initialBalance + cumulativeIncome - cumulativeOutcome;
+    // 2. Transactions réelles jusqu'à endDate. Celles après aujourd'hui, saisies à la
+    //    main, comptent aussi. For a period ending in the past, the balance is the one on its last day.
+    const historyResult = await pool.query(
+      `SELECT TO_CHAR(date, 'YYYY-MM') AS month, type, amount
+       FROM transactions WHERE wallet_id = $1 AND date <= $2 ORDER BY month`,
+      [walletIdNum, effectiveEndDate]
+    );
+    const allTotals = totals(historyResult.rows);
+    cumulativeIncome = allTotals.income;
+    cumulativeOutcome = allTotals.outcome;
+    cumulativeBalance = addMoney(initialBalance, allTotals.net);
 
     // 3. Ajouter les prédictions récurrentes FUTURES (après aujourd'hui jusqu'à endDate)
     if (includePredictions && effectiveEndDate > today) {
@@ -249,31 +222,18 @@ export async function GET(request: NextRequest) {
     // ============================================
     // DONNÉES MENSUELLES POUR LE GRAPHIQUE
     // ============================================
-    const monthlyDataQuery = `
-      SELECT 
-        TO_CHAR(date, 'YYYY-MM') as month,
-        COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as income,
-        COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount ELSE 0 END), 0) as outcome
-      FROM transactions
-      WHERE wallet_id = $1 AND date <= $2
-      GROUP BY TO_CHAR(date, 'YYYY-MM')
-      ORDER BY month
-    `;
-    const monthlyDataResult = await pool.query(monthlyDataQuery, [walletIdNum, effectiveEndDate]);
+    const byMonth = new Map<string, Movement[]>();
+    for (const row of historyResult.rows) {
+      const list = byMonth.get(row.month);
+      if (list) list.push(row);
+      else byMonth.set(row.month, [row]);
+    }
 
     let runningTotal = initialBalance;
-    const monthlyData = monthlyDataResult.rows.map(row => {
-      const income = parseFloat(row.income);
-      const outcome = parseFloat(row.outcome);
-      const balance = income - outcome;
-      runningTotal += balance;
-      return {
-        month: row.month,
-        income,
-        outcome,
-        balance,
-        cumulative: runningTotal,
-      };
+    const monthlyData = Array.from(byMonth, ([month, rows]) => {
+      const { income, outcome, net: balance } = totals(rows);
+      runningTotal = addMoney(runningTotal, balance);
+      return { month, income, outcome, balance, cumulative: runningTotal };
     });
 
     return NextResponse.json({

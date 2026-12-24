@@ -1,6 +1,7 @@
 // app/api/analytics/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { addMoney, toCents, totals } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canReadWallet } from '@/lib/auth/wallet-permissions';
 import { addDays, isBefore, isAfter, format, startOfDay } from 'date-fns';
@@ -33,6 +34,18 @@ interface RecurringTx {
     date: string;
     recurrence_type: RecurrenceType;
     recurrence_end_date: string | null;
+}
+
+/** A transaction as read from the wallet, with the name shown for its category. */
+interface WalletTx {
+    date: string;
+    type: 'income' | 'outcome';
+    amount: string;
+    category: string | null;
+    is_recurring: boolean;
+    category_name: string;
+    icon: string;
+    color: string;
 }
 
 type TxEntry = { date: string; type: 'income' | 'outcome'; amount: number; category: string | null };
@@ -236,45 +249,35 @@ export async function GET(request: NextRequest) {
         const forecastEnd = rangeEnd;
 
         // ── 1. Real transactions ──────────────────────────────────────────────────
-        const txResult = await pool.query(
-            `SELECT date::text, type, amount::float, category, description, is_recurring
-       FROM transactions
-       WHERE wallet_id = $1
-         AND date >= $2
-         AND date <= $3
-       ORDER BY date ASC`,
-            // On charge jusqu'à la fin du mois courant pour inclure les transactions
-            // saisies manuellement avec une date dans le futur proche (même mois)
-            [parseInt(walletId), periodStartStr, rangeEndStr],
-        );
-        const realTxs = txResult.rows as TxEntry[];
+        // The whole wallet at once: amounts are encrypted, so every sum below is made here
+        const [txResult, walletResult] = await Promise.all([
+            pool.query<WalletTx>(
+                `SELECT t.date::text, t.type, t.amount, t.category, t.is_recurring,
+                  COALESCE(c.name, t.category, 'Sans catégorie') AS category_name,
+                  COALESCE(c.icon, '')                           AS icon,
+                  COALESCE(c.color, '#94a3b8')                   AS color
+           FROM transactions t
+           LEFT JOIN categories c ON c.id = t.category_id
+           WHERE t.wallet_id = $1
+           ORDER BY t.date ASC, t.id ASC`,
+                [parseInt(walletId)],
+            ),
+            pool.query(`SELECT initial_balance FROM wallets WHERE id = $1`, [parseInt(walletId)]),
+        ]);
+        const allTxs = txResult.rows;
+        const between = (from: string, to: string) => allTxs.filter(t => t.date >= from && t.date <= to);
+        const initialBalance = walletResult.rows[0]?.initial_balance ?? 0;
+
+        // On va jusqu'à la fin de la période pour inclure les transactions
+        // saisies manuellement avec une date dans le futur proche (même mois)
+        const realTxs: TxEntry[] = between(periodStartStr, rangeEndStr).map(t => ({ ...t, amount: parseFloat(t.amount) }));
 
         // ── 2. Anchor balance (everything before periodStart) ─────────────────────
         // Inclut initial_balance du wallet + toutes les transactions avant periodStart
-        const anchorResult = await pool.query(
-            `SELECT (
-         (SELECT COALESCE(initial_balance, 0) FROM wallets WHERE id = $1)
-         + COALESCE((
-             SELECT SUM(CASE WHEN type='income' THEN amount ELSE -amount END)
-             FROM transactions WHERE wallet_id = $1 AND date < $2
-           ), 0)
-       )::float AS balance`,
-            [parseInt(walletId), periodStartStr],
-        );
-        const anchorBalance: number = parseFloat(anchorResult.rows[0]?.balance ?? '0');
+        const anchorBalance = addMoney(initialBalance, totals(allTxs.filter(t => t.date < periodStartStr)).net);
 
         // ── 3. Current balance (for KPI) ─────────────────────────────────────────
-        const balResult = await pool.query(
-            `SELECT (
-         (SELECT COALESCE(initial_balance, 0) FROM wallets WHERE id = $1)
-         + COALESCE((
-             SELECT SUM(CASE WHEN type='income' THEN amount ELSE -amount END)
-             FROM transactions WHERE wallet_id = $1
-           ), 0)
-       )::float AS balance`,
-            [parseInt(walletId)],
-        );
-        const currentBalance: number = parseFloat(balResult.rows[0]?.balance ?? '0');
+        const currentBalance = addMoney(initialBalance, totals(allTxs).net);
 
         // ── 4. Recurring transactions → future predictions ────────────────────────
         const recurResult = await pool.query<RecurringTx>(
@@ -330,45 +333,28 @@ export async function GET(request: NextRequest) {
         }));
 
         // ── 7. Category breakdown ─────────────────────────────────────────────────
-        const categoryTotals = async (from: string, to: string) => {
-            const catResult = await pool.query(
-                `SELECT
-             COALESCE(c.name, t.category, 'Sans catégorie') AS category,
-             COALESCE(c.icon, '')                            AS icon,
-             COALESCE(c.color, '#94a3b8')                   AS color,
-             t.type,
-             SUM(t.amount)::float                           AS total,
-             COALESCE(SUM(t.amount) FILTER (WHERE t.is_recurring), 0)::float AS recurring
-           FROM transactions t
-           LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.wallet_id = $1
-             AND t.date >= $2
-             AND t.date <= $3
-           GROUP BY COALESCE(c.name, t.category, 'Sans catégorie'), c.icon, c.color, t.type
-           ORDER BY total DESC`,
-                [parseInt(walletId), from, to],
-            );
+        const categoryTotals = (from: string, to: string) => {
+            const groups = new Map<string, { category: string; icon: string; color: string; type: 'income' | 'outcome'; total: number; recurring: number }>();
+            for (const t of between(from, to)) {
+                const key = JSON.stringify([t.category_name, t.icon, t.color, t.type]);
+                let g = groups.get(key);
+                if (!g) { g = { category: t.category_name, icon: t.icon, color: t.color, type: t.type, total: 0, recurring: 0 }; groups.set(key, g); }
+                g.total += toCents(t.amount);
+                if (t.is_recurring) g.recurring += toCents(t.amount);
+            }
+            const rows = Array.from(groups.values())
+                .map(g => ({ ...g, total: g.total / 100, recurring: g.recurring / 100 }))
+                .sort((a, b) => b.total - a.total);
 
             const categoryBreakdown: {
                 outcome: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
                 income: { category: string; icon: string; color: string; total: number; recurring: number; percentage: number }[];
             } = { outcome: [], income: [] };
 
-            // The same name encrypted twice gives two different values: the database cannot group them all
-            const byName = new Map<string, any>();
-            for (const row of catResult.rows) {
-                const key = JSON.stringify([row.category, row.icon, row.color, row.type]);
-                const same = byName.get(key);
-                if (!same) byName.set(key, row);
-                else { same.total += row.total; same.recurring += row.recurring; }
-            }
-            const rows = Array.from(byName.values()).sort((a, b) => b.total - a.total);
-
-            const totals = { income: 0, outcome: 0 };
-            for (const row of rows) totals[row.type as 'income' | 'outcome'] += row.total;
+            const byType = totals(rows.map(r => ({ type: r.type, amount: r.total })));
             for (const row of rows) {
-                const t = totals[row.type as 'income' | 'outcome'] || 1;
-                categoryBreakdown[row.type as 'income' | 'outcome'].push({
+                const t = byType[row.type] || 1;
+                categoryBreakdown[row.type].push({
                     category: row.category,
                     icon: row.icon,
                     color: row.color,
@@ -382,29 +368,12 @@ export async function GET(request: NextRequest) {
         };
         // Nothing after today: the breakdown shows what was really spent or received
         const currentMonth = monthRange(months, currentKey);
-        const [categoryBreakdown, categoryBreakdownMonth] = await Promise.all([
-            categoryTotals(periodStartStr, rangeEndStr < today ? rangeEndStr : today),
-            categoryTotals(currentMonth.start, today),
-        ]);
+        const categoryBreakdown = categoryTotals(periodStartStr, rangeEndStr < today ? rangeEndStr : today);
+        const categoryBreakdownMonth = categoryTotals(currentMonth.start, today);
 
         // ── 7b. This month vs monthly average, per expense category ─────────────
         // Average over the previous months of the period that have any spending
         // (a wallet younger than the period is not diluted by empty months).
-        const catMonthResult = await pool.query(
-            `SELECT
-         COALESCE(c.name, t.category, 'Sans catégorie') AS category,
-         COALESCE(c.color, '#94a3b8')                   AS color,
-         t.date::text                                   AS day,
-         SUM(t.amount)::float                           AS total
-       FROM transactions t
-       LEFT JOIN categories c ON c.id = t.category_id
-       WHERE t.wallet_id = $1
-         AND t.type = 'outcome'
-         AND t.date >= $2
-         AND t.date <= $3
-       GROUP BY 1, 2, 3`,
-            [parseInt(walletId), monthRange(months, firstKey < currentKey ? firstKey : currentKey).start, today],
-        );
         const pastMonths = new Set<string>();
         const byCat = new Map<string, { category: string; color: string; current: number; pastTotal: number; planned: number }>();
         const catEntry = (category: string, color = '#94a3b8') => {
@@ -412,12 +381,12 @@ export async function GET(request: NextRequest) {
             if (!e) { e = { category, color, current: 0, pastTotal: 0, planned: 0 }; byCat.set(category, e); }
             return e;
         };
-        for (const row of catMonthResult.rows) {
-            if (row.category === 'Ajustement') continue; // balance corrections, not spending
-            const e = catEntry(row.category, row.color);
-            const month = monthKeyOf(months, row.day);
-            if (month === currentKey) e.current += row.total;
-            else if (month >= firstKey && month <= lastKey) { e.pastTotal += row.total; pastMonths.add(month); }
+        for (const t of between(monthRange(months, firstKey < currentKey ? firstKey : currentKey).start, today)) {
+            if (t.type !== 'outcome' || t.category_name === 'Ajustement') continue; // balance corrections, not spending
+            const e = catEntry(t.category_name, t.color);
+            const month = monthKeyOf(months, t.date);
+            if (month === currentKey) e.current = addMoney(e.current, t.amount);
+            else if (month >= firstKey && month <= lastKey) { e.pastTotal = addMoney(e.pastTotal, t.amount); pastMonths.add(month); }
         }
         // Recurring expenses still to come this month (predictions start tomorrow)
         const curMonthPredictions: TxEntry[] = [];
@@ -441,21 +410,12 @@ export async function GET(request: NextRequest) {
         };
 
         // ── 8. Summary KPIs ───────────────────────────────────────────────────────
-        const monthTotals = async ({ start, end }: { start: string; end: string }) => {
-            const { rows } = await pool.query(
-                `SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount END), 0)::float AS income,
-              COALESCE(SUM(CASE WHEN type = 'outcome' THEN amount END), 0)::float AS outcome
-       FROM transactions
-       WHERE wallet_id = $1 AND date >= $2 AND date <= $3`,
-                [parseInt(walletId), start, end],
-            );
-            const { income, outcome } = rows[0] as { income: number; outcome: number };
-            return { income, outcome, balance: income - outcome };
+        const monthTotals = ({ start, end }: { start: string; end: string }) => {
+            const { income, outcome, net } = totals(between(start, end));
+            return { income, outcome, balance: net };
         };
-        const [curMonth, prevMonth] = await Promise.all([
-            monthTotals(currentMonth),
-            monthTotals(monthRange(months, shiftKey(currentKey, -1))),
-        ]);
+        const curMonth = monthTotals(currentMonth);
+        const prevMonth = monthTotals(monthRange(months, shiftKey(currentKey, -1)));
 
         const totalIncome = realTxs.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
         const totalOutcome = realTxs.filter(t => t.type === 'outcome').reduce((s, t) => s + t.amount, 0);

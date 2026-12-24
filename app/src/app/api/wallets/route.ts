@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
+import { Movement, addMoney, encryptBalance, totals } from '@/lib/money';
 import { CreateWalletDto } from '@/types/wallet';
 import { requireUserId } from '@/lib/auth';
 import { canCreateWallet } from '@/lib/auth/user-role';
@@ -36,10 +37,6 @@ export async function GET(request: NextRequest) {
         owner.last_name as owner_last_name,
         owner.email as owner_email
         ${includeStats ? `, 
-          COALESCE(w.initial_balance + (
-            SELECT COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END), 0)
-            FROM transactions t WHERE t.wallet_id = w.id
-          ), w.initial_balance) as current_balance,
           (SELECT COUNT(*) FROM transactions t WHERE t.wallet_id = w.id) as transaction_count,
           (SELECT MAX(t.date) FROM transactions t WHERE t.wallet_id = w.id) as last_transaction_date
         ` : ''}
@@ -59,12 +56,26 @@ export async function GET(request: NextRequest) {
 
     const result = await pool.query(query, params);
 
+    // Amounts are encrypted: balances are computed here
+    const movements = new Map<number, Movement[]>();
+    if (includeStats) {
+      const all = await pool.query(
+        'SELECT wallet_id, type, amount FROM transactions WHERE wallet_id = ANY($1::int[])',
+        [result.rows.map((w) => w.id)]
+      );
+      for (const t of all.rows) {
+        const list = movements.get(t.wallet_id);
+        if (list) list.push(t);
+        else movements.set(t.wallet_id, [t]);
+      }
+    }
+
     // Convertir les strings en numbers pour les montants
     const wallets = result.rows.map(({ owner_first_name, owner_last_name, ...row }) => ({
       ...row,
       owner_name: row.permission === 'owner' ? null : `${owner_first_name} ${owner_last_name}`,
       initial_balance: parseFloat(row.initial_balance),
-      current_balance: row.current_balance ? parseFloat(row.current_balance) : undefined,
+      current_balance: includeStats ? addMoney(row.initial_balance, totals(movements.get(row.id) ?? []).net) : undefined,
       transaction_count: row.transaction_count ? parseInt(row.transaction_count) : undefined,
     }));
 
@@ -125,7 +136,7 @@ export async function POST(request: NextRequest) {
         userId,
         encrypt(body.name.trim()),
         encrypt(body.description || null),
-        body.initial_balance || 0,
+        encryptBalance(body.initial_balance || 0),
         isFirstWallet, // Le premier portefeuille est automatiquement le défaut
       ]
     );

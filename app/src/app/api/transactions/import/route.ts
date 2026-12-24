@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { encrypt, importIndex } from '@/lib/crypto';
+import { encryptAmount } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet } from '@/lib/auth/wallet-permissions';
 import { parseDate } from '@/lib/ofx';
@@ -71,9 +72,9 @@ export async function POST(request: NextRequest) {
       `INSERT INTO transactions (wallet_id, type, amount, description, category_id, date, is_recurring, import_ref)
        SELECT $1, l.type, l.amount, l.description, l.category_id, l.date, FALSE, l.ref
        FROM jsonb_to_recordset($2::jsonb)
-         AS l(ref text, type text, amount numeric, description text, category_id int, date date)
+         AS l(ref text, type text, amount text, description text, category_id int, date date)
        ON CONFLICT (wallet_id, import_ref) WHERE import_ref IS NOT NULL DO NOTHING`,
-      [walletId, JSON.stringify((lines as Line[]).map((l) => ({ ...l, ref: importIndex(l.ref), description: encrypt(l.description) })))]
+      [walletId, JSON.stringify((lines as Line[]).map((l) => ({ ...l, ref: importIndex(l.ref), amount: encryptAmount(l.amount), description: encrypt(l.description) })))]
     );
     const imported = result.rowCount ?? 0;
     return NextResponse.json({ imported, skipped: lines.length - imported }, { status: 201 });

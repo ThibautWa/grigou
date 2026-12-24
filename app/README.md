@@ -55,7 +55,7 @@ La base de données PostgreSQL est automatiquement initialisée avec :
 |---------------|---------------|--------------------------------|
 | id            | SERIAL        | Identifiant unique             |
 | type          | VARCHAR(10)   | 'income' ou 'outcome'          |
-| amount        | DECIMAL(10,2) | Montant de la transaction      |
+| amount        | TEXT          | Montant, chiffré               |
 | description   | TEXT          | Description de la transaction  |
 | category      | VARCHAR(100)  | Catégorie (optionnel)          |
 | date          | DATE          | Date de la transaction         |
@@ -76,13 +76,15 @@ En local, les variables sont lues depuis `app/.env.local` (voir `docker-compose.
 
 ## 🔐 Chiffrement des données
 
-Les emails, noms, libellés, noms de portefeuilles et de catégories personnelles sont chiffrés
+Les emails, noms, libellés, montants, soldes initiaux, noms de portefeuilles et de catégories personnelles sont chiffrés
 (AES-256-GCM) par l'application avant d'être écrits : voir `src/lib/crypto.ts`.
 
 - **Lire** : rien à faire, `src/lib/db.ts` déchiffre toute valeur qui commence par `enc:v1:`.
 - **Écrire** : passer la valeur par `encrypt()`. Une valeur oubliée est chiffrée au démarrage suivant.
 - **Chercher** : impossible en SQL (`LIKE`, `LOWER`, `ORDER BY`, `GROUP BY`) ; un compte se retrouve
   par `email_index`, avec `emailIndex()`.
+- **Additionner** : impossible en SQL (`SUM`) ; lire les montants et utiliser `src/lib/money.ts`,
+  qui compte en centimes. Un montant s'écrit avec `encryptAmount()`.
 - **La clé** : 64 caractères hexadécimaux (`openssl rand -hex 32`), dans le fichier donné par
   `DATA_KEY_FILE` ; en production `/home/oltyx/.grigou/data.key`, hors du dépôt et de la base.
   **Clé perdue = données perdues.** Ne jamais la ranger avec une sauvegarde de la base.

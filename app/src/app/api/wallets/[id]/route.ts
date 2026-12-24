@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
+import { addMoney, encryptBalance, totals } from '@/lib/money';
 import { UpdateWalletDto } from '@/types/wallet';
 import { requireUserId } from '@/lib/auth';
 import { requireWalletAccess, isWalletOwner } from '@/lib/auth/wallet-permissions';
@@ -45,7 +46,6 @@ export async function GET(
 
         const result = await pool.query(
             `SELECT w.*,
-                COALESCE(w.initial_balance + SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END), w.initial_balance) as current_balance,
                 COUNT(DISTINCT t.id) as transaction_count,
                 MAX(t.date) as last_transaction_date
              FROM wallets w
@@ -62,10 +62,12 @@ export async function GET(
             );
         }
 
+        const movements = await pool.query('SELECT type, amount FROM transactions WHERE wallet_id = $1', [walletId]);
+
         const wallet = {
             ...result.rows[0],
             initial_balance: parseFloat(result.rows[0].initial_balance),
-            current_balance: parseFloat(result.rows[0].current_balance),
+            current_balance: addMoney(result.rows[0].initial_balance, totals(movements.rows).net),
             transaction_count: parseInt(result.rows[0].transaction_count),
             permission: access.permission, // Inclure la permission dans la réponse
         };
@@ -138,7 +140,7 @@ export async function PATCH(
 
         if (body.initial_balance !== undefined) {
             updates.push(`initial_balance = $${paramIndex++}`);
-            values.push(body.initial_balance);
+            values.push(encryptBalance(body.initial_balance));
         }
 
         if (body.is_default !== undefined) {

@@ -1,6 +1,7 @@
 // lib/auth/user-service.ts
 import pool from '@/lib/db';
 import { emailIndex, encrypt } from '@/lib/crypto';
+import { encryptBalance } from '@/lib/money';
 import { User, UserCreateDto } from '@/types/auth';
 import { hashPassword, verifyPassword } from './password';
 import { normalizeEmail, sanitizeName } from './validation';
@@ -47,8 +48,8 @@ export async function createUser(data: UserCreateDto): Promise<User> {
 
       await client.query(
         `INSERT INTO wallets (user_id, name, description, initial_balance, is_default)
-         VALUES ($1, $2, NULL, 0, true)`,
-        [user.id, encrypt('Compte courant')]
+         VALUES ($1, $2, NULL, $3, true)`,
+        [user.id, encrypt('Compte courant'), encryptBalance(0)]
       );
 
       // Log d'audit

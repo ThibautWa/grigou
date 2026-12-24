@@ -11,6 +11,8 @@ const COLUMNS: [table: string, column: string, where?: string][] = [
   ['wallets', 'description'],
   ['transactions', 'description'],
   ['transactions', 'category'],
+  ['transactions', 'amount'],
+  ['wallets', 'initial_balance'],
   // System categories are the same for everyone: nothing to hide
   ['categories', 'name', 'NOT is_system'],
 ];
@@ -38,6 +40,17 @@ async function checkKey(db: Db): Promise<boolean> {
   } catch { /* wrong key */ }
   if (!ok) throw new Error('The data key is not the one this database was encrypted with');
   return false;
+}
+
+/** Amounts were numbers for the database. Done here rather than in a migration: the site is stopped. */
+async function amountsAsText(db: Db) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'transactions' AND column_name = 'amount' AND data_type = 'numeric'`
+  );
+  if (rows.length === 0) return;
+  await db.query(`ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_amount_check, ALTER COLUMN amount TYPE TEXT`);
+  await db.query(`ALTER TABLE wallets ALTER COLUMN initial_balance DROP DEFAULT, ALTER COLUMN initial_balance TYPE TEXT`);
 }
 
 async function encryptColumn(db: Db, first: boolean, table: string, column: string, where = 'TRUE'): Promise<number> {
@@ -76,6 +89,7 @@ async function encryptExisting() {
       await db.query('UPDATE users SET email_index = $1 WHERE id = $2', [emailIndex(first || !isEncrypted(u.email) ? u.email : decrypt(u.email)), u.id]);
     }
 
+    await amountsAsText(db);
     let count = 0;
     for (const [table, column, where] of COLUMNS) count += await encryptColumn(db, first, table, column, where);
 
@@ -125,6 +139,8 @@ async function decryptAll() {
         [rows.map((r) => r.id), rows.map((r) => decrypt(r.value))]
       );
     }
+    await db.query(`ALTER TABLE transactions ALTER COLUMN amount TYPE NUMERIC(10,2) USING amount::numeric, ADD CONSTRAINT transactions_amount_check CHECK (amount > 0)`);
+    await db.query(`ALTER TABLE wallets ALTER COLUMN initial_balance TYPE NUMERIC(15,2) USING initial_balance::numeric, ALTER COLUMN initial_balance SET DEFAULT 0`);
     // Next start with encryption: as the first time
     await db.query('UPDATE users SET email_index = NULL');
     await db.query('DELETE FROM encryption_check');
