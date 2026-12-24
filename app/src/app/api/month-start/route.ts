@@ -30,7 +30,7 @@ export async function GET() {
   return handle(settings);
 }
 
-/** { day: 1-31 } sets the usual day; { month: 'yyyy-MM', start: 'yyyy-MM-dd' | null } moves one month (null: back to normal). */
+/** { day: 1-31 } sets the usual day; { month: 'yyyy-MM', start: 'yyyy-MM-dd' | null } moves one month (null: keep the usual day). */
 export async function PATCH(request: NextRequest) {
   return handle(async (userId) => {
     const { day, month, start } = await request.json();
@@ -38,13 +38,21 @@ export async function PATCH(request: NextRequest) {
     if (day !== undefined) {
       if (!Number.isInteger(day) || day < 1 || day > 31) return fail('Le jour doit être compris entre 1 et 31');
       // Chosen by hand: the day no longer follows a recurring pay
+      const before = await getMonthSettings(userId);
       await pool.query('UPDATE users SET month_start_day = $1, month_start_transaction_id = NULL WHERE id = $2', [day, userId]);
+      // Months moved by hand were moved from the old day: only those opened by a pay still mean something
+      if (before.day !== day) await pool.query('DELETE FROM month_starts WHERE user_id = $1 AND transaction_id IS NULL', [userId]);
       return settings(userId);
     }
 
     if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return fail('Mois invalide');
     if (start === null) {
-      await pool.query('DELETE FROM month_starts WHERE user_id = $1 AND month = $2', [userId, `${month}-01`]);
+      // Kept as an answer: the pay of that month is not suggested again
+      await pool.query(
+        `INSERT INTO month_starts (user_id, month, transaction_id, shift_days) VALUES ($1, $2, NULL, 0)
+         ON CONFLICT (user_id, month) DO UPDATE SET transaction_id = NULL, shift_days = 0`,
+        [userId, `${month}-01`]
+      );
       return settings(userId);
     }
     if (typeof start !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(start) || isNaN(new Date(start).getTime())) return fail('Date invalide');
@@ -65,28 +73,21 @@ export async function PATCH(request: NextRequest) {
   });
 }
 
-/** { transaction_id }: puts the « Début de mois » label on a pay. */
+/** { transaction_id }: starts the month on that pay, which gets the « Début de mois » label. */
 export async function POST(request: NextRequest) {
   return handle(async (userId) => {
     const { transaction_id } = await request.json();
     const found = await pool.query(
-      'SELECT id, wallet_id, type, date::text AS date, is_recurring, recurrence_type FROM transactions WHERE id = $1',
+      'SELECT id, wallet_id, type, date::text AS date, is_recurring FROM transactions WHERE id = $1',
       [Number(transaction_id) || 0]
     );
     const tx = found.rows[0];
     if (!tx || !(await canReadWallet(tx.wallet_id, userId))) return fail('Transaction non trouvée', 404);
     if (tx.type !== 'income') return fail('Seul un revenu peut marquer le début du mois');
-    const payDay = Number(tx.date.slice(8));
-
-    // A recurring pay keeps its own dates: every month starts on them
-    if (tx.is_recurring) {
-      if (tx.recurrence_type !== 'monthly') return fail('Seul un revenu mensuel peut marquer le début du mois');
-      await pool.query('UPDATE users SET month_start_day = $1, month_start_transaction_id = $2 WHERE id = $3', [payDay, tx.id, userId]);
-      return settings(userId);
-    }
+    if (tx.is_recurring) return fail('Choisissez une paie reçue, pas une récurrence');
 
     const current = await getMonthSettings(userId);
-    const day = current.chosen ? current.day : payDay;
+    const day = current.chosen ? current.day : Number(tx.date.slice(8));
     const month = nearestMonth(day, tx.date);
     if (Math.abs(daysBetween(usualStart(day, month), tx.date)) > MAX_SHIFT) {
       return fail(`Cette date est à plus de ${MAX_SHIFT} jours de votre début de mois habituel (le ${day}). Changez d'abord ce jour dans « Mon profil ».`);
@@ -98,16 +99,6 @@ export async function POST(request: NextRequest) {
        ON CONFLICT (user_id, month) DO UPDATE SET transaction_id = EXCLUDED.transaction_id, shift_days = 0`,
       [userId, `${month}-01`, tx.id]
     );
-    return settings(userId);
-  });
-}
-
-/** ?transaction_id=: takes the label off. The usual day is kept. */
-export async function DELETE(request: NextRequest) {
-  return handle(async (userId) => {
-    const id = Number(request.nextUrl.searchParams.get('transaction_id')) || 0;
-    await pool.query('UPDATE users SET month_start_transaction_id = NULL WHERE id = $1 AND month_start_transaction_id = $2', [userId, id]);
-    await pool.query('DELETE FROM month_starts WHERE user_id = $1 AND transaction_id = $2', [userId, id]);
     return settings(userId);
   });
 }
