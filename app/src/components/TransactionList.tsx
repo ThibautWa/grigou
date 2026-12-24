@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { useState } from 'react';
@@ -132,7 +133,7 @@ export default function TransactionList({
               {transaction.is_recurring && (
                 <span className="inline-flex items-center gap-1">
                   <Repeat className="h-3 w-3" aria-hidden />
-                  {getRecurrenceLabel(transaction.recurrence_type || '')}
+                  {predicted ? 'Récurrence à venir' : getRecurrenceLabel(transaction.recurrence_type || '')}
                   {transaction.recurrence_end_date && ` · jusqu'au ${format(new Date(transaction.recurrence_end_date), 'dd/MM/yyyy')}`}
                 </span>
               )}
@@ -149,7 +150,13 @@ export default function TransactionList({
           {isIncome ? '+' : '−'}{formatEUR(transaction.amount)}
         </td>
         <td className="px-3 py-3">
-          {!predicted && (
+          {predicted ? (
+            <div className="flex justify-end md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+              <Link href="/recurrences" className="btn-icon h-10 w-10 sm:h-8 sm:w-8" title="Modifier la récurrence" aria-label="Modifier la récurrence">
+                <Pencil className="h-4 w-4" />
+              </Link>
+            </div>
+          ) : (
             <div className="flex items-center justify-end gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
               <button onClick={() => handleEdit(transaction)} className="btn-icon" title="Modifier" aria-label="Modifier la transaction">
                 <Pencil className="h-4 w-4" />

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import Link from 'next/link';
-import { format, addDays, addMonths, parseISO } from 'date-fns';
+import { format, addDays, addMonths, isValid, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import {
   CalendarCheck, CalendarClock, CalendarRange, ChevronDown, ChevronLeft, ChevronRight,
@@ -248,6 +248,16 @@ export default function Home() {
       fetchData();
     }
   }, [selectedWalletId, isInitialized, viewMode, monthSettings, dateRange.start, dateRange.end, predictionDate]);
+
+  // Link to given dates (?du=…&au=…), from the import of a statement
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const [start, end] = [params.get('du') ?? '', params.get('au') ?? ''];
+    const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && isValid(parseISO(d));
+    if (!isDay(start) || !isDay(end) || start > end) return;
+    setDateRange({ start, end });
+    setViewMode('period');
+  }, []);
 
   // Latest request wins: quick successive changes (dates, mode, wallet) must not
   // let an older, slower response overwrite a newer one.

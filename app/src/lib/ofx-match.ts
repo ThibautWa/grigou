@@ -101,18 +101,29 @@ export function purchaseDay(label: string, booked: string): string | null {
   return null;
 }
 
-/** Common French merchants, for wallets without history. Names of system categories. */
-const MERCHANTS: [RegExp, string][] = [
-  [/\b(carrefour|leclerc|auchan|lidl|aldi|intermarche|monoprix|franprix|casino|super u|hyper u|picard|biocoop|naturalia)\b/, 'Alimentation'],
-  [/\b(deliveroo|uber eats|ubereats|mcdonald s|mcdonalds|burger king|kfc|restaurant|boulangerie|brasserie)\b/, 'Restaurant'],
-  [/\b(sncf|ratp|navigo|uber|blablacar|totalenergies|esso|shell|parking|autoroute|vinci)\b/, 'Transport'],
+/**
+ * Common French merchants, for wallets without history, tried in order. Names of system categories.
+ * Matched on the bank's text without accents, digits nor the words of NOISE.
+ */
+const EXPENSES: [RegExp, string][] = [
+  [/\b(assurances?|maif|macif|matmut|groupama)\b/, 'Factures'],
+  [/\b(brico leclerc|leroy merlin|castorama|bricomarche|brico depot|electro depot|action(?! logement)|gifi|centrakor)\b/, 'Shopping'],
+  [/\b(relais total|total access|totalenergies|esso|shell|petro|station service|avia)\b/, 'Transport'],
+  [/\b(carrefour|crf|leclerc|auchan|lidl|aldi|intermarche|monoprix|franprix|casino|super u|hyper u|picard|biocoop|naturalia|cora|netto|supermarches?|alimentation|alim|boissons|bofrost|thiriet|boucherie|epicerie|primeur)\b/, 'Alimentation'],
+  [/\b(deliveroo|uber eats|ubereats|mcdonald s|mcdonalds|burger king|kfc|restaurant|boulangerie|brasserie|pizzeria)\b/, 'Restaurant'],
+  [/\b(sncf|ratp|navigo|uber|blablacar|parking|autoroutes?|vinci|sanef|aprr|garage|norauto|feu vert|speedy|oscaro|auto diagnostic|controle technique|bip ?and ?go|pneus?|\w*tyres\w*)\b/, 'Transport'],
   [/\b(loyer|foncia|syndic)\b/, 'Logement'],
-  [/\b(edf|engie|veolia|orange|sfr|bouygues|free|sosh|assurance|maif|macif|matmut)\b/, 'Factures'],
-  [/\b(pharmacie|docteur|laboratoire|mutuelle|cpam)\b/, 'Santé'],
-  [/\b(netflix|spotify|deezer|disney|prime|icloud|canal)\b/, 'Abonnements'],
+  [/\b(edf|engie|veolia|antargaz|orange|sfr|bouygues|free|sosh|ftth|finances publiques|impots?|cotis|cotisation|eurocompte)\b/, 'Factures'],
+  [/\b(pharmacie|docteur?|dr|dentiste|opticien|laboratoire|mutuelle|cpam)\b/, 'Santé'],
+  [/\b(netflix|spotify|deezer|disney|prime|icloud|canal|audible)\b/, 'Abonnements'],
   [/\b(amazon|fnac|darty|zara|decathlon|ikea|zalando|vinted|paypal|cdiscount)\b/, 'Shopping'],
+  [/\b(fdj|cinema|republicain lorrain?)\b/, 'Loisirs'],
+];
+
+const INCOME: [RegExp, string][] = [
   [/\b(salaire|paie)\b/, 'Salaire'],
   [/\b(caf|france travail|pole emploi)\b/, 'Allocations'],
+  [/\b(cpam|mutuelle|prestations sante)\b/, 'Remboursement'],
 ];
 
 export function buildLines(
@@ -201,12 +212,12 @@ export function buildLines(
     }
 
     const source = recurring?.row ?? past;
-    const merchant = MERCHANTS.find(([pattern]) => pattern.test(labelWords.join(' ')))?.[1];
+    const merchant = (t.type === 'income' ? INCOME : EXPENSES).find(([pattern]) => pattern.test(labelWords.join(' ')))?.[1];
     const byName = (name: string | undefined) => categories.find((c) => c.name === name && (c.type === t.type || c.type === 'both'))?.id;
-    const categoryId = (source && usable(source.t.category_id) ? source.t.category_id : null)
-      ?? byName(merchant)
-      ?? byName(t.type === 'income' ? 'Autre revenu' : 'Autre dépense')
-      ?? null;
+    const other = byName(t.type === 'income' ? 'Autre revenu' : 'Autre dépense') ?? null;
+    const known = source && usable(source.t.category_id) ? source.t.category_id : null;
+    // "Autre…" on a past entry says nothing: a known merchant is a better guess
+    const categoryId = (known !== other ? known : null) ?? byName(merchant) ?? other;
 
     const present = match && (match.t.import_ref || match.day === t.date || match.day === purchaseDays[i]);
     return {
