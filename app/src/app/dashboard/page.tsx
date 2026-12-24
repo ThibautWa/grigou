@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import Link from 'next/link';
 import { format, addDays, addMonths, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -23,7 +23,8 @@ import { useWallet } from '@/hooks/useWallet';
 import { useMonthStart } from '@/hooks/useMonthStart';
 import { formatEUR } from '@/lib/format';
 import { groupByDay } from '@/lib/days';
-import { DEFAULT_MONTHS, Range, monthKeyOf, monthLabel, monthOfRange, monthRange, shiftKey } from '@/lib/period';
+import { toDay, ymd } from '@/lib/recurrence';
+import { DEFAULT_MONTHS, Range, addDaysYmd, monthKeyOf, monthLabel, monthOfRange, monthRange, shiftKey } from '@/lib/period';
 import { CategoryLabel, SortHeader, useTransactionSort } from '@/components/sortable';
 
 interface PredictedTransaction {
@@ -57,6 +58,9 @@ interface Stats {
 
 type ViewMode = 'current' | 'period' | 'prediction';
 
+/** Where the forecast detail starts: today, or further back on request. */
+type ForecastFrom = 'today' | 'month' | 'previous' | 'all';
+
 // ============================================================
 // Composant bloc dépliable de détail des calculs
 // ============================================================
@@ -66,13 +70,10 @@ interface CalcDetailProps {
   totalIncome: number;
   totalOutcome: number;
   balance: number;
-  // Pour le bloc solde cumulé (mode prédiction uniquement)
-  showCumulative?: boolean;
-  initialBalance?: number;
-  cumulativeIncome?: number;
-  cumulativeOutcome?: number;
-  cumulativeBalance?: number;
-  predictionDate?: string;
+  /** Forecast mode: from the balance the list starts from to the forecast one. */
+  forecast?: { startLabel: string; startBalance: number; endLabel: string; endBalance: number };
+  /** Extra control shown above the lists. */
+  controls?: ReactNode;
 }
 
 /** One column of the calculation detail (income or expenses), sortable. */
@@ -119,12 +120,8 @@ function CalcDetail({
   totalIncome,
   totalOutcome,
   balance,
-  showCumulative,
-  initialBalance,
-  cumulativeIncome,
-  cumulativeOutcome,
-  cumulativeBalance,
-  predictionDate,
+  forecast,
+  controls,
 }: CalcDetailProps) {
   const [open, setOpen] = useState(false);
 
@@ -151,6 +148,7 @@ function CalcDetail({
 
       {open && (
         <div className="grid gap-6 border-t border-line px-5 py-4 md:grid-cols-2">
+          {controls && <div className="md:col-span-2">{controls}</div>}
           <div>
             <p className="eyebrow mb-2">Revenus</p>
             <DetailList items={incomeTransactions} sign="+" empty="Aucun revenu" />
@@ -163,28 +161,25 @@ function CalcDetail({
             <Total label="Total dépenses" value={`−${formatEUR(totalOutcome)}`} className="text-negative" />
           </div>
 
-          <div className="md:col-span-2">
-            <div className="flex items-baseline justify-between rounded-lg bg-surface-2 px-4 py-3 text-base font-semibold">
-              <span className="text-fg">Flux net de la période</span>
-              <span className={`amount ${balance >= 0 ? 'text-positive' : 'text-negative'}`}>
-                {balance >= 0 ? '+' : ''}{formatEUR(balance)}
-              </span>
-            </div>
-          </div>
-
-          {showCumulative && initialBalance !== undefined && cumulativeIncome !== undefined && cumulativeOutcome !== undefined && cumulativeBalance !== undefined && (
-            <div className="space-y-1.5 md:col-span-2">
-              <p className="eyebrow mb-2">
-                Solde au {predictionDate ? format(new Date(predictionDate), 'dd/MM/yyyy') : ''}
-              </p>
-              <div className="flex justify-between"><span className="text-fg-muted">Solde initial</span><span className="amount text-fg">{formatEUR(initialBalance)}</span></div>
-              <div className="flex justify-between"><span className="text-fg-muted">Revenus cumulés</span><span className="amount text-positive">+{formatEUR(cumulativeIncome)}</span></div>
-              <div className="flex justify-between"><span className="text-fg-muted">Dépenses cumulées</span><span className="amount text-negative">−{formatEUR(cumulativeOutcome)}</span></div>
+          {forecast ? (
+            <div className="space-y-1.5 rounded-lg bg-surface-2 px-4 py-3 md:col-span-2">
+              <div className="flex justify-between gap-3"><span className="text-fg-muted">{forecast.startLabel}</span><span className="amount text-fg">{formatEUR(forecast.startBalance)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-fg-muted">Revenus</span><span className="amount text-positive">+{formatEUR(totalIncome)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-fg-muted">Dépenses</span><span className="amount text-negative">−{formatEUR(totalOutcome)}</span></div>
               <Total
-                label={`Solde au ${predictionDate ? format(new Date(predictionDate), 'dd/MM/yyyy') : ''}`}
-                value={formatEUR(cumulativeBalance)}
-                className={`text-base ${cumulativeBalance >= 0 ? 'text-fg' : 'text-negative'}`}
+                label={forecast.endLabel}
+                value={formatEUR(forecast.endBalance)}
+                className={`text-base ${forecast.endBalance >= 0 ? 'text-fg' : 'text-negative'}`}
               />
+            </div>
+          ) : (
+            <div className="md:col-span-2">
+              <div className="flex items-baseline justify-between rounded-lg bg-surface-2 px-4 py-3 text-base font-semibold">
+                <span className="text-fg">Flux net de la période</span>
+                <span className={`amount ${balance >= 0 ? 'text-positive' : 'text-negative'}`}>
+                  {balance >= 0 ? '+' : ''}{formatEUR(balance)}
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -231,17 +226,21 @@ export default function Home() {
   // Everything works by month, from the user's pay day to the day before the next one
   const { months: monthSettings } = useMonthStart();
   const months = monthSettings ?? DEFAULT_MONTHS;
-  const currentKey = monthKeyOf(months, format(new Date(), 'yyyy-MM-dd'));
+  const todayYmd = format(new Date(), 'yyyy-MM-dd');
+  const currentKey = monthKeyOf(months, todayYmd);
   const currentMonth = monthRange(months, currentKey);
   const [showMonthStart, setShowMonthStart] = useState<string | null>(null);
 
   // Null until the user picks other dates: the current month, and its last day
   const [customRange, setDateRange] = useState<Range | null>(null);
   const dateRange = customRange ?? currentMonth;
-  const [customPredictionDate, setPredictionDate] = useState<string | null>(null);
+  const [customPredictionDate, setCustomPredictionDate] = useState<string | null>(null);
+  // A forecast never ends before today
+  const setPredictionDate = (day: string) => setCustomPredictionDate(day < todayYmd ? todayYmd : day);
   const predictionDate = customPredictionDate ?? currentMonth.end;
   const predictionKey = monthKeyOf(months, predictionDate);
   const predictionMonth = monthRange(months, predictionKey);
+  const [forecastFrom, setForecastFrom] = useState<ForecastFrom>('today');
 
   useEffect(() => {
     if (selectedWalletId && isInitialized && monthSettings) {
@@ -264,7 +263,7 @@ export default function Home() {
     setRefreshing(true);
 
     const w = selectedWalletId;
-    const today = format(new Date(), 'yyyy-MM-dd');
+    const today = todayYmd;
     const { start: monthStart, end: monthEnd } = currentMonth;
     // Recurrences count from tomorrow on: past ones are entered as real transactions
     const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
@@ -284,9 +283,10 @@ export default function Home() {
       statsUrl += `&startDate=${dateRange.start}&endDate=${dateRange.end}&includePredictions=true`;
       predUrl = upcomingUrl(dateRange.start, dateRange.end);
     } else if (viewMode === 'prediction') {
+      txUrl += `&endDate=${predictionDate}`;
       statsUrl += `&endDate=${predictionDate}&includePredictions=true`;
-      predUrl = `/api/predictions?walletId=${w}&startDate=${today}&endDate=${predictionDate}`;
-      monthUrl = `/api/stats?walletId=${w}&startDate=${predictionMonth.start}&endDate=${predictionMonth.end}&includePredictions=true`;
+      // Same rule as the balance: today's occurrences only count when looking past today
+      predUrl = predictionDate > today ? `/api/predictions?walletId=${w}&startDate=${today}&endDate=${predictionDate}` : null;
     } else {
       // Up to the end of the month, like its totals: some are entered ahead of time
       txUrl += `&startDate=${monthStart}&endDate=${monthEnd}`;
@@ -350,8 +350,6 @@ export default function Home() {
       : format(addMonths(parseISO(predictionDate), n), 'yyyy-MM-dd'));
   };
 
-  const displayedMonthlyStats = viewMode === 'period' ? stats : monthlyStats;
-
   // Transactions fusionnées : réelles + prédites (current / period / prediction)
   const mergedTransactions: Transaction[] =
     (viewMode === 'current' || viewMode === 'period' || viewMode === 'prediction')
@@ -379,43 +377,46 @@ export default function Home() {
       ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       : transactions;
 
-  // Liste affichée :
-  //  - en mode prédiction, le bloc cumulé ne montre que ce qui précède la date de prédiction
-  //  - sinon, la liste fusionnée complète
-  const displayedTransactions: Transaction[] =
-    viewMode === 'prediction'
-      ? mergedTransactions.filter(t => t.date.substring(0, 10) <= predictionDate)
-      : mergedTransactions;
+  // Forecast: what separates today's balance from the balance at the chosen date.
+  // Today's real transactions are already in the current balance.
+  const isPredicted = (t: Transaction) => (t as any).is_predicted === true;
+  const sumOf = (items: Transaction[]) => {
+    const total = (type: Transaction['type']) => items.reduce((sum, t) => (t.type === type ? sum + Number(t.amount) : sum), 0);
+    const totalIncome = total('income');
+    const totalOutcome = total('outcome');
+    return { totalIncome, totalOutcome, balance: totalIncome - totalOutcome };
+  };
+  const upcoming = viewMode === 'prediction'
+    ? mergedTransactions.filter(t => isPredicted(t) || ymd(toDay(t.date)) > todayYmd)
+    : [];
+  const upcomingTotals = sumOf(upcoming);
 
-  // Transactions du seul mois sélectionné (bloc « Détail — Mois de ... »)
-  // En mode prédiction on filtre sur le mois de la date de prédiction ;
-  // dans les autres modes la liste est déjà bornée au bon intervalle.
-  const monthDetailTransactions: Transaction[] =
-    viewMode === 'prediction'
-      ? mergedTransactions.filter(t => {
-        const d = t.date.substring(0, 10);
-        return d >= predictionMonth.start && d <= predictionMonth.end;
-      })
-      : displayedTransactions;
+  // Detail of the forecast: the same, or more history on request
+  const forecastStart = forecastFrom === 'month'
+    ? currentMonth.start
+    : forecastFrom === 'previous' ? monthRange(months, shiftKey(currentKey, -1)).start : null;
+  const forecastItems = viewMode !== 'prediction' || forecastFrom === 'today'
+    ? upcoming
+    : mergedTransactions.filter(t => !forecastStart || isPredicted(t) || ymd(toDay(t.date)) >= forecastStart);
+  const forecastTotals = sumOf(forecastItems);
+  const forecastStartLabel = forecastFrom === 'today'
+    ? 'Solde actuel'
+    : forecastStart ? `Solde au ${format(parseISO(addDaysYmd(forecastStart, -1)), 'dd/MM/yyyy')}` : 'Solde initial';
 
-
-  // Solde initial déduit depuis les valeurs cumulées (détail du mode prévision)
-  const derivedInitialBalance = stats
-    ? stats.cumulativeBalance - stats.cumulativeIncome + stats.cumulativeOutcome
-    : 0;
+  const displayedMonthlyStats = viewMode === 'period' ? stats : viewMode === 'prediction' ? upcomingTotals : monthlyStats;
 
   // Label du titre de la section flux
   const periodKey = monthOfRange(months, dateRange);
   const fluxTitle = viewMode === 'current'
     ? monthLabel(months, currentKey)
     : viewMode === 'prediction'
-      ? `Prévisions · ${monthLabel(months, predictionKey)}`
+      ? `Prévision au ${format(parseISO(predictionDate), 'd MMMM yyyy', { locale: fr })}`
       : periodKey
         ? monthLabel(months, periodKey)
       : `Du ${format(new Date(dateRange.start), 'd MMM yyyy', { locale: fr })} au ${format(new Date(dateRange.end), 'd MMM yyyy', { locale: fr })}`;
 
   // Label du titre du bloc dépliable flux
-  const calcFluxTitle = `Détail du calcul · ${monthLabel(months, viewMode === 'prediction' ? predictionKey : currentKey)}`;
+  const calcFluxTitle = `Détail du calcul · ${monthLabel(months, currentKey)}`;
 
   const header = (
     <AppHeader
@@ -612,18 +613,18 @@ export default function Home() {
                     title="Solde prévisionnel"
                     amount={stats.cumulativeBalance}
                     tone={stats.cumulativeBalance >= 0 ? 'neutral' : 'negative'}
-                    hint={`au ${format(new Date(predictionDate), 'd MMM yyyy', { locale: fr })}`}
+                    hint={`au ${format(parseISO(predictionDate), 'd MMM yyyy', { locale: fr })} · solde actuel ${formatEUR(stats.cumulativeBalance - upcomingTotals.balance)}`}
                   />
                 )}
 
                 <StatsCard
-                  title={viewMode === 'period' ? 'Revenus de la période' : 'Revenus du mois'}
+                  title={viewMode === 'prediction' ? 'Revenus à venir' : viewMode === 'period' ? 'Revenus de la période' : 'Revenus du mois'}
                   amount={displayedMonthlyStats.totalIncome}
                   tone="positive"
                   icon={<TrendingUp className="h-4 w-4" aria-hidden />}
                 />
                 <StatsCard
-                  title={viewMode === 'period' ? 'Dépenses de la période' : 'Dépenses du mois'}
+                  title={viewMode === 'prediction' ? 'Dépenses à venir' : viewMode === 'period' ? 'Dépenses de la période' : 'Dépenses du mois'}
                   amount={displayedMonthlyStats.totalOutcome}
                   tone="negative"
                   icon={<TrendingDown className="h-4 w-4" aria-hidden />}
@@ -632,7 +633,7 @@ export default function Home() {
                   title="Flux net"
                   amount={displayedMonthlyStats.balance}
                   tone={balanceTone(displayedMonthlyStats.balance)}
-                  hint={displayedMonthlyStats.balance >= 0 ? 'Vous épargnez sur la période' : 'Vous dépensez plus que vous ne gagnez'}
+                  hint={viewMode === 'prediction' ? "D'aujourd'hui à la date choisie" : displayedMonthlyStats.balance >= 0 ? 'Vous épargnez sur la période' : 'Vous dépensez plus que vous ne gagnez'}
                 />
               </div>
             )}
@@ -641,7 +642,7 @@ export default function Home() {
             {displayedMonthlyStats && viewMode === 'current' && (
               <CalcDetail
                 title={calcFluxTitle}
-                transactions={monthDetailTransactions}
+                transactions={mergedTransactions}
                 totalIncome={displayedMonthlyStats.totalIncome}
                 totalOutcome={displayedMonthlyStats.totalOutcome}
                 balance={displayedMonthlyStats.balance}
@@ -649,17 +650,31 @@ export default function Home() {
             )}
             {stats && viewMode === 'prediction' && (
               <CalcDetail
-                title={`Détail du calcul · solde au ${format(new Date(predictionDate), 'dd/MM/yyyy')}`}
-                transactions={displayedTransactions}
-                totalIncome={stats.cumulativeIncome}
-                totalOutcome={stats.cumulativeOutcome}
-                balance={stats.cumulativeBalance - derivedInitialBalance}
-                showCumulative
-                initialBalance={derivedInitialBalance}
-                cumulativeIncome={stats.cumulativeIncome}
-                cumulativeOutcome={stats.cumulativeOutcome}
-                cumulativeBalance={stats.cumulativeBalance}
-                predictionDate={predictionDate}
+                title={`Détail du calcul · solde au ${format(parseISO(predictionDate), 'dd/MM/yyyy')}`}
+                transactions={forecastItems}
+                {...forecastTotals}
+                forecast={{
+                  startLabel: forecastStartLabel,
+                  startBalance: stats.cumulativeBalance - forecastTotals.balance,
+                  endLabel: `Solde prévu au ${format(parseISO(predictionDate), 'dd/MM/yyyy')}`,
+                  endBalance: stats.cumulativeBalance,
+                }}
+                controls={
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <label htmlFor="forecast-from" className="text-fg-muted">Afficher depuis</label>
+                    <select
+                      id="forecast-from"
+                      value={forecastFrom}
+                      onChange={(e) => setForecastFrom(e.target.value as ForecastFrom)}
+                      className="field h-11 w-full !py-1 sm:h-9 sm:w-auto"
+                    >
+                      <option value="today">Aujourd&apos;hui</option>
+                      <option value="month">Le début du mois ({format(parseISO(currentMonth.start), 'd MMM', { locale: fr })})</option>
+                      <option value="previous">Le mois précédent ({format(parseISO(monthRange(months, shiftKey(currentKey, -1)).start), 'd MMM', { locale: fr })})</option>
+                      <option value="all">Tout l&apos;historique</option>
+                    </select>
+                  </div>
+                }
               />
             )}
 
@@ -669,14 +684,14 @@ export default function Home() {
                 <section className="card min-w-0" aria-labelledby="history-title">
                   <div className="card-header">
                     <h2 id="history-title" className="card-title">Transactions</h2>
-                    <span className="ml-auto text-xs text-fg-subtle">{displayedTransactions.length} opération{displayedTransactions.length > 1 ? 's' : ''}</span>
+                    <span className="ml-auto text-xs text-fg-subtle">{mergedTransactions.length} opération{mergedTransactions.length > 1 ? 's' : ''}</span>
                     <Link href="/import" className="btn-secondary -my-1.5 min-h-10 sm:min-h-0 sm:py-1.5" title="Importer un relevé bancaire">
                       <FileUp className="h-4 w-4" aria-hidden />
                       Importer
                     </Link>
                   </div>
                   <TransactionList
-                    transactions={displayedTransactions}
+                    transactions={mergedTransactions}
                     onTransactionDeleted={handleTransactionDeleted}
                     onTransactionUpdated={handleTransactionDeleted}
                     months={monthSettings}
