@@ -1,13 +1,10 @@
 // app/api/wallets/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { Pool } from 'pg';
+import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { CreateWalletDto } from '@/types/wallet';
 import { requireUserId } from '@/lib/auth';
 import { canCreateWallet } from '@/lib/auth/user-role';
-
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-});
 
 // GET /api/wallets - Récupérer tous les portefeuilles accessibles par l'utilisateur
 export async function GET(request: NextRequest) {
@@ -35,10 +32,8 @@ export async function GET(request: NextRequest) {
           WHEN w.user_id = $1 THEN 'owner'
           ELSE ws.permission
         END as permission,
-        CASE 
-          WHEN w.user_id = $1 THEN NULL
-          ELSE CONCAT(owner.first_name, ' ', owner.last_name)
-        END as owner_name,
+        owner.first_name as owner_first_name,
+        owner.last_name as owner_last_name,
         owner.email as owner_email
         ${includeStats ? `, 
           COALESCE(w.initial_balance + (
@@ -65,8 +60,9 @@ export async function GET(request: NextRequest) {
     const result = await pool.query(query, params);
 
     // Convertir les strings en numbers pour les montants
-    const wallets = result.rows.map((row) => ({
+    const wallets = result.rows.map(({ owner_first_name, owner_last_name, ...row }) => ({
       ...row,
+      owner_name: row.permission === 'owner' ? null : `${owner_first_name} ${owner_last_name}`,
       initial_balance: parseFloat(row.initial_balance),
       current_balance: row.current_balance ? parseFloat(row.current_balance) : undefined,
       transaction_count: row.transaction_count ? parseInt(row.transaction_count) : undefined,
@@ -127,8 +123,8 @@ export async function POST(request: NextRequest) {
        RETURNING *`,
       [
         userId,
-        body.name.trim(),
-        body.description || null,
+        encrypt(body.name.trim()),
+        encrypt(body.description || null),
         body.initial_balance || 0,
         isFirstWallet, // Le premier portefeuille est automatiquement le défaut
       ]

@@ -1,6 +1,7 @@
 // app/api/wallets/[id]/adjust/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet } from '@/lib/auth/wallet-permissions';
 import { format, isToday, parseISO } from 'date-fns';
@@ -165,7 +166,7 @@ export async function POST(
       )
        VALUES ($1, $2, $3, $4, $5, $6, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING id, type, amount, description, category_id, date`,
-            [walletId, transactionType, transactionAmount, description, categoryId, formattedDate]
+            [walletId, transactionType, transactionAmount, encrypt(description), categoryId, formattedDate]
         );
 
         await client.query('COMMIT');
