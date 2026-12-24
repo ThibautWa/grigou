@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
-import { MonthDayField } from './MonthStart';
+import { PayDayField } from './MonthStart';
 import { saveMonthStart, useMonthStart } from '@/hooks/useMonthStart';
 
 interface ProfileModalProps {
@@ -232,7 +232,7 @@ export default function ProfileModal({ onClose, onUpdated }: ProfileModalProps) 
                         {/* Début de mois */}
                         {months && (
                             <div className="border-t border-line pt-4">
-                                <MonthDayField id="profile-month-day" value={monthDay ?? months.day} onChange={setMonthDay} payName={monthDayChanged ? null : months.recurring?.description} />
+                                <PayDayField id="profile-month-day" value={monthDay ?? months.day} onChange={setMonthDay} payName={monthDayChanged ? null : months.recurring?.description} />
                             </div>
                         )}
 
