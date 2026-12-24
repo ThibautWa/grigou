@@ -44,13 +44,16 @@ interface Preview {
 }
 
 interface Result {
+  /** First and last day of the imported operations */
+  first: string;
+  last: string;
   imported: number;
   skipped: number;
   bank: { amount: number; date: string } | null;
   grigou: number | null;
 }
 
-type Edit = Partial<{ selected: boolean; description: string; categoryId: number }>;
+type Edit = Partial<{ selected: boolean; description: string; categoryId: number; /** Picked on this very line */ ownCategory: boolean }>;
 
 async function getJson(url: string) {
   const res = await fetch(url);
@@ -58,7 +61,7 @@ async function getJson(url: string) {
   return res.json();
 }
 
-function LineRow({ line, edit, categories, onEdit }: { line: ImportLine; edit: Edit; categories: Category[]; onEdit: (e: Edit) => void }) {
+function LineRow({ line, edit, categories, onEdit, onCategory }: { line: ImportLine; edit: Edit; categories: Category[]; onEdit: (e: Edit) => void; onCategory: (id: number) => void }) {
   const selected = edit.selected ?? line.status === 'new';
   const description = edit.description ?? line.description;
   const name = description || line.bankLabel || 'opération';
@@ -82,7 +85,7 @@ function LineRow({ line, edit, categories, onEdit }: { line: ImportLine; edit: E
         </span>
         <select
           value={edit.categoryId ?? line.categoryId ?? ''}
-          onChange={(e) => onEdit({ categoryId: Number(e.target.value) })}
+          onChange={(e) => onCategory(Number(e.target.value))}
           className="field col-span-2 h-11 !py-1 text-base sm:order-1 sm:col-span-1 sm:h-9 sm:text-sm"
           aria-label={`Catégorie de ${name}`}
         >
@@ -203,6 +206,16 @@ export default function ImportPage() {
 
   const editLine = (ref: string, e: Edit) => setEdits((all) => ({ ...all, [ref]: { ...all[ref], ...e } }));
 
+  /** The category picked for an operation also goes to the others of the same name, unless they have their own. */
+  const editCategory = (line: ImportLine, categoryId: number) => setEdits((all) => {
+    const next = { ...all, [line.ref]: { ...all[line.ref], categoryId, ownCategory: true } };
+    for (const l of preview?.lines ?? []) {
+      if (l.ref === line.ref || l.type !== line.type || l.description !== line.description || !l.description || all[l.ref]?.ownCategory) continue;
+      next[l.ref] = { ...all[l.ref], categoryId };
+    }
+    return next;
+  });
+
   const submit = async () => {
     if (!ready || !account || chosen.length === 0) return;
     setSaving(true);
@@ -230,7 +243,8 @@ export default function ImportPage() {
       const stats = account.balance
         ? await getJson(`/api/stats?walletId=${ready.walletId}&endDate=${account.balance.date}&includePredictions=false`).catch(() => null)
         : null;
-      setResult({ ...body, bank: account.balance, grigou: stats?.cumulativeBalance ?? null });
+      const days = chosen.map((l) => l.date).sort();
+      setResult({ ...body, first: days[0], last: days[days.length - 1], bank: account.balance, grigou: stats?.cumulativeBalance ?? null });
       setData(null);
       setPreview(null);
       window.scrollTo(0, 0);
@@ -241,13 +255,18 @@ export default function ImportPage() {
     }
   };
 
+  const unclear = groups.new.filter((l) => {
+    const id = edits[l.ref]?.categoryId ?? l.categoryId;
+    return /^Autre (dépense|revenu)$/.test(data?.categories.find((c) => c.id === id)?.name ?? '');
+  }).length;
+
   const renderLines = (lines: ImportLine[]) =>
     groupByDay(lines).map((group) => (
       <div key={group.key}>
         <h3 className="border-b border-line bg-surface-2 px-5 py-1.5 text-xs font-medium text-fg-muted">{dayTitle(group.day)}</h3>
         <ul className="divide-y divide-line border-b border-line">
           {group.items.map((l) => (
-            <LineRow key={l.ref} line={l} edit={edits[l.ref] ?? {}} categories={data?.categories ?? []} onEdit={(e) => editLine(l.ref, e)} />
+            <LineRow key={l.ref} line={l} edit={edits[l.ref] ?? {}} categories={data?.categories ?? []} onEdit={(e) => editLine(l.ref, e)} onCategory={(id) => editCategory(l, id)} />
           ))}
         </ul>
       </div>
@@ -299,7 +318,8 @@ export default function ImportPage() {
             )}
             <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
               <button className="btn-secondary min-h-11 sm:min-h-0" onClick={reset}>Importer un autre relevé</button>
-              <Link href="/dashboard" className="btn-primary min-h-11 sm:min-h-0">Voir le tableau de bord</Link>
+              {/* On the dates of the statement: the dashboard opens on the current month, often a later one */}
+              <Link href={`/dashboard?du=${result.first}&au=${result.last}`} className="btn-primary min-h-11 sm:min-h-0">Voir ces opérations</Link>
             </div>
           </div>
         ) : !accounts ? (
@@ -385,7 +405,14 @@ export default function ImportPage() {
 
             {groups.new.length > 0 && (
               <section className="card mb-6 overflow-hidden" aria-labelledby="new-title">
-                <div className="card-header"><h2 id="new-title" className="card-title">Nouvelles opérations ({groups.new.length})</h2></div>
+                <div className="border-b border-line px-5 py-4">
+                  <h2 id="new-title" className="card-title">Nouvelles opérations ({groups.new.length})</h2>
+                  {unclear > 0 && (
+                    <p className="mt-1 text-sm text-fg-muted">
+                      {unclear} sans catégorie précise. Celle que vous choisissez s&apos;applique aussi aux autres opérations du même nom, et Grigou la reprendra au prochain relevé.
+                    </p>
+                  )}
+                </div>
                 {renderLines(groups.new)}
               </section>
             )}
