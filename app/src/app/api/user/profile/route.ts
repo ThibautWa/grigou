@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { emailIndex, encrypt } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 import { validateEmail, normalizeEmail, validateName, sanitizeName } from '@/lib/auth/validation';
 
@@ -102,8 +103,8 @@ export async function PATCH(request: NextRequest) {
         if (email) {
             const normalizedEmail = normalizeEmail(email);
             const existingUser = await pool.query(
-                'SELECT id FROM users WHERE email = $1 AND id != $2',
-                [normalizedEmail, userId]
+                'SELECT id FROM users WHERE email_index = $1 AND id != $2',
+                [emailIndex(normalizedEmail), userId]
             );
 
             if (existingUser.rows.length > 0) {
@@ -121,19 +122,22 @@ export async function PATCH(request: NextRequest) {
 
         if (firstName !== undefined) {
             updates.push(`first_name = $${paramIndex}`);
-            values.push(sanitizeName(firstName));
+            values.push(encrypt(sanitizeName(firstName)));
             paramIndex++;
         }
 
         if (lastName !== undefined) {
             updates.push(`last_name = $${paramIndex}`);
-            values.push(sanitizeName(lastName));
+            values.push(encrypt(sanitizeName(lastName)));
             paramIndex++;
         }
 
         if (email !== undefined) {
             updates.push(`email = $${paramIndex}`);
-            values.push(normalizeEmail(email));
+            values.push(encrypt(normalizeEmail(email)));
+            paramIndex++;
+            updates.push(`email_index = $${paramIndex}`);
+            values.push(emailIndex(email));
             paramIndex++;
 
             // Si l'email change, réinitialiser la vérification

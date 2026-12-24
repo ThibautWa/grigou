@@ -1,6 +1,7 @@
 // app/api/wallets/[id]/shares/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { emailIndex } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 import { canAdminWallet, isWalletOwner } from '@/lib/auth/wallet-permissions';
 
@@ -122,8 +123,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     // Trouver l'utilisateur par email
     const userResult = await pool.query(
-      'SELECT id FROM users WHERE email = $1 AND is_active = TRUE',
-      [email.toLowerCase().trim()]
+      'SELECT id FROM users WHERE email_index = $1 AND is_active = TRUE',
+      [emailIndex(String(email))]
     );
 
     if (userResult.rows.length === 0) {

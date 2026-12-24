@@ -4,6 +4,7 @@ import { authConfig } from './auth.config';
 import Credentials from 'next-auth/providers/credentials';
 import { verifyPassword } from './password';
 import pool from '@/lib/db';
+import { emailIndex } from '@/lib/crypto';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -17,8 +18,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         }
 
         const result = await pool.query(
-          'SELECT * FROM users WHERE email = $1 AND is_active = TRUE',
-          [String(email).toLowerCase()]
+          'SELECT * FROM users WHERE email_index = $1 AND is_active = TRUE',
+          [emailIndex(String(email))]
         );
 
         if (result.rows.length === 0) {
@@ -94,5 +95,4 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     strategy: 'jwt',
     maxAge: 30 * 24 * 60 * 60,
   },
-  debug: true,
 });

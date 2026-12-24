@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
+import { encryptAmount, encryptBalance } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { requireWalletAccess } from '@/lib/auth/wallet-permissions';
 import { canCreateWallet } from '@/lib/auth/user-role';
@@ -94,9 +96,9 @@ export async function POST(
        RETURNING *`,
             [
                 userId,
-                body.newName.trim(),
-                body.copyDescription ? sourceWallet.description : null,
-                body.copyInitialBalance ? sourceWallet.initial_balance : 0,
+                encrypt(body.newName.trim()),
+                body.copyDescription ? encrypt(sourceWallet.description) : null,
+                encryptBalance(body.copyInitialBalance ? sourceWallet.initial_balance : 0),
                 body.setAsDefault || false,
             ]
         );
@@ -127,9 +129,9 @@ export async function POST(
                     [
                         newWallet.id,
                         transaction.type,
-                        transaction.amount,
-                        transaction.description,
-                        transaction.category,
+                        encryptAmount(transaction.amount),
+                        encrypt(transaction.description),
+                        encrypt(transaction.category),
                         transaction.category_id,
                         transaction.date,
                         true,

@@ -18,14 +18,6 @@ interface SendEmailOptions {
 }
 
 export async function sendEmail({ to, subject, html, text }: SendEmailOptions): Promise<boolean> {
-    console.log('📧 Envoi email à:', to, 'sujet:', subject);
-    console.log('SMTP Config:', {
-        host: process.env.SMTP_HOST,
-        port: process.env.SMTP_PORT,
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASSWORD,
-
-    });
     try {
         const info = await transporter.sendMail({
             from: `"${process.env.SMTP_FROM_NAME || 'Grigou'}" <${process.env.SMTP_FROM}>`,
@@ -34,7 +26,7 @@ export async function sendEmail({ to, subject, html, text }: SendEmailOptions): 
             html,
             text: text || html.replace(/<[^>]*>/g, ''),
         });
-        console.log('✅ Email envoyé:', info.messageId, 'to:', to);
+        console.log('✅ Email envoyé:', info.messageId);
         return true;
     } catch (error) {
         console.error('Erreur envoi email:', error);

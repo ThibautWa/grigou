@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
+import { encryptAmount } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canReadWallet, canWriteWallet } from '@/lib/auth/wallet-permissions';
 
@@ -170,8 +172,8 @@ export async function POST(request: NextRequest) {
       [
         wallet_id,
         type,
-        amount,
-        description || null,
+        encryptAmount(amount),
+        encrypt(description || null),
         category_id,
         date,
         is_recurring || false,

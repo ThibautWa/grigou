@@ -1,6 +1,8 @@
 // app/api/transactions/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
+import { encryptAmount } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet, canReadWallet } from '@/lib/auth/wallet-permissions';
 
@@ -129,14 +131,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         );
       }
       updates.push(`amount = $${paramIndex}`);
-      values.push(body.amount);
+      values.push(encryptAmount(body.amount));
       paramIndex++;
     }
 
     // Description (optionnel, peut être null)
     if (body.description !== undefined) {
       updates.push(`description = $${paramIndex}`);
-      values.push(body.description || null);
+      values.push(encrypt(body.description || null));
       paramIndex++;
     }
 

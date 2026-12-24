@@ -1,5 +1,7 @@
 // lib/auth/user-service.ts
 import pool from '@/lib/db';
+import { emailIndex, encrypt } from '@/lib/crypto';
+import { encryptBalance } from '@/lib/money';
 import { User, UserCreateDto } from '@/types/auth';
 import { hashPassword, verifyPassword } from './password';
 import { normalizeEmail, sanitizeName } from './validation';
@@ -22,8 +24,8 @@ export async function createUser(data: UserCreateDto): Promise<User> {
 
     // Vérifier si l'email existe déjà
     const existingUser = await client.query(
-      'SELECT id FROM users WHERE email = $1',
-      [email]
+      'SELECT id FROM users WHERE email_index = $1',
+      [emailIndex(email)]
     );
 
     if (existingUser.rows.length > 0) {
@@ -35,19 +37,19 @@ export async function createUser(data: UserCreateDto): Promise<User> {
     await client.query('BEGIN');
     try {
       const result = await client.query(
-        `INSERT INTO users (email, password_hash, first_name, last_name)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO users (email, email_index, password_hash, first_name, last_name)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id, email, first_name, last_name, email_verified,
                    email_verified_at, created_at, updated_at, last_login_at, is_active`,
-        [email, passwordHash, firstName, lastName]
+        [encrypt(email), emailIndex(email), passwordHash, encrypt(firstName), encrypt(lastName)]
       );
 
       const user = mapRowToUser(result.rows[0]);
 
       await client.query(
         `INSERT INTO wallets (user_id, name, description, initial_balance, is_default)
-         VALUES ($1, 'Compte courant', NULL, 0, true)`,
-        [user.id]
+         VALUES ($1, $2, NULL, $3, true)`,
+        [user.id, encrypt('Compte courant'), encryptBalance(0)]
       );
 
       // Log d'audit
@@ -74,8 +76,8 @@ export async function findUserByEmail(email: string): Promise<User | null> {
     `SELECT id, email, first_name, last_name, email_verified, 
             email_verified_at, created_at, updated_at, last_login_at, is_active
      FROM users 
-     WHERE email = $1 AND is_active = TRUE`,
-    [normalizedEmail]
+     WHERE email_index = $1 AND is_active = TRUE`,
+    [emailIndex(normalizedEmail)]
   );
 
   if (result.rows.length === 0) {
@@ -122,8 +124,8 @@ export async function verifyCredentials(
               email_verified_at, created_at, updated_at, last_login_at, is_active,
               failed_login_attempts, locked_until
        FROM users 
-       WHERE email = $1`,
-      [normalizedEmail]
+       WHERE email_index = $1`,
+      [emailIndex(normalizedEmail)]
     );
 
     if (result.rows.length === 0) {

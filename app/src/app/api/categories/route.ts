@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 
 // GET - Récupérer les catégories (système + utilisateur)
@@ -21,9 +22,13 @@ export async function GET(request: NextRequest) {
             values.push(type);
         }
 
-        query += ` ORDER BY is_system DESC, sort_order ASC, name ASC`;
+        query += ` ORDER BY is_system DESC, sort_order ASC`;
 
         const result = await pool.query(query, values);
+        // Names are encrypted in the database: sorted here
+        result.rows.sort((a, b) =>
+            Number(b.is_system) - Number(a.is_system) || a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'fr')
+        );
 
         return NextResponse.json(result.rows);
     } catch (error) {
@@ -63,14 +68,13 @@ export async function POST(request: NextRequest) {
 
         // Vérifier si une catégorie avec ce nom existe déjà pour cet utilisateur
         const existingCheck = await pool.query(
-            `SELECT id FROM categories 
-       WHERE LOWER(name) = LOWER($1) 
-       AND (user_id = $2 OR is_system = TRUE)
-       AND (type = $3 OR type = 'both' OR $3 = 'both')`,
-            [name.trim(), userId, type]
+            `SELECT name FROM categories 
+       WHERE (user_id = $1 OR is_system = TRUE)
+       AND (type = $2 OR type = 'both' OR $2 = 'both')`,
+            [userId, type]
         );
 
-        if (existingCheck.rows.length > 0) {
+        if (existingCheck.rows.some((c) => c.name.toLowerCase() === name.trim().toLowerCase())) {
             return NextResponse.json(
                 { error: 'Une catégorie avec ce nom existe déjà' },
                 { status: 409 }
@@ -83,7 +87,7 @@ export async function POST(request: NextRequest) {
        VALUES ($1, $2, $3, $4, $5, FALSE)
        RETURNING *`,
             [
-                name.trim(),
+                encrypt(name.trim()),
                 type,
                 icon || '📌',
                 color || '#94a3b8',

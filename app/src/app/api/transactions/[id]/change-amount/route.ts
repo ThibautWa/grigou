@@ -8,6 +8,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { subDays } from 'date-fns';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
+import { encryptAmount } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet } from '@/lib/auth/wallet-permissions';
 import { firstOccurrenceOnOrAfter, ymd } from '@/lib/recurrence';
@@ -61,7 +63,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     // The change starts at the very first occurrence: simply update the series.
     if (ymd(first) === tx.date) {
-      await client.query(`UPDATE transactions SET amount = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`, [amount, tx.id]);
+      await client.query(`UPDATE transactions SET amount = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`, [encryptAmount(amount), tx.id]);
       await client.query('COMMIT');
       return NextResponse.json({ id: tx.id, from: tx.date, split: false });
     }
@@ -75,7 +77,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
          (wallet_id, type, amount, description, category_id, date, is_recurring, recurrence_type, recurrence_end_date)
        VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8)
        RETURNING id`,
-      [tx.wallet_id, tx.type, amount, tx.description, tx.category_id, ymd(first), tx.recurrence_type, tx.recurrence_end_date]
+      [tx.wallet_id, tx.type, encryptAmount(amount), encrypt(tx.description), tx.category_id, ymd(first), tx.recurrence_type, tx.recurrence_end_date]
     );
     // The « Début de mois » label follows the pay to its new series
     await client.query('UPDATE users SET month_start_transaction_id = $1 WHERE month_start_transaction_id = $2', [created.rows[0].id, tx.id]);

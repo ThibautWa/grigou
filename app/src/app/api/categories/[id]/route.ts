@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
 import { requireUserId } from '@/lib/auth';
 
 interface RouteParams {
@@ -92,14 +93,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 
             // Vérifier l'unicité du nouveau nom
             const nameCheck = await pool.query(
-                `SELECT id FROM categories 
-         WHERE LOWER(name) = LOWER($1) 
-         AND id != $2
-         AND (user_id = $3 OR is_system = TRUE)`,
-                [body.name.trim(), parseInt(id), userId]
+                `SELECT name FROM categories 
+         WHERE id != $1
+         AND (user_id = $2 OR is_system = TRUE)`,
+                [parseInt(id), userId]
             );
 
-            if (nameCheck.rows.length > 0) {
+            if (nameCheck.rows.some((c) => c.name.toLowerCase() === body.name.trim().toLowerCase())) {
                 return NextResponse.json(
                     { error: 'Une catégorie avec ce nom existe déjà' },
                     { status: 409 }
@@ -107,7 +107,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             }
 
             updates.push(`name = $${paramIndex}`);
-            values.push(body.name.trim());
+            values.push(encrypt(body.name.trim()));
             paramIndex++;
         }
 

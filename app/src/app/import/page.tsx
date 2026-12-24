@@ -170,9 +170,18 @@ export default function ImportPage() {
   useEffect(() => {
     if (!account || !data || data.walletId !== selectedWalletId) return;
     let stale = false;
-    importRefs(account).then((refs) => {
+    importRefs(account).then(async (refs) => {
+      // Which of them are in the wallet already: only the server can tell
+      const res = await fetch('/api/transactions/import/known', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_id: data.walletId, refs }),
+      });
+      if (!res.ok) throw new Error(`${res.status} import/known`);
+      const known: Record<string, string> = await res.json();
       if (stale) return;
-      const lines = buildLines(account.transactions, refs, data.existing, data.categories);
+      const existing = data.existing.map((t) => (known[t.id] ? { ...t, import_ref: known[t.id] } : t));
+      const lines = buildLines(account.transactions, refs, existing, data.categories);
       const first = lines.reduce((min, l) => (l.date < min ? l.date : min), lines[0].date);
       const adjusted = lastAdjustment(data.existing, data.categories);
       const adjustedOn = adjusted && adjusted >= first ? adjusted : null;
@@ -180,6 +189,8 @@ export default function ImportPage() {
       setEdits({});
       // Operations up to an adjustment are already in the balance: adding them would count them twice
       setFrom(adjustedOn ? format(addDays(parseISO(adjustedOn), 1), 'yyyy-MM-dd') : first);
+    }).catch(() => {
+      if (!stale) setError('Impossible de comparer le relevé avec le portefeuille. Rechargez la page.');
     });
     return () => { stale = true; };
   }, [account, data, selectedWalletId]);

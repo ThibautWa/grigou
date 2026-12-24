@@ -1,6 +1,8 @@
 // app/api/wallets/[id]/adjust/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { encrypt } from '@/lib/crypto';
+import { addMoney, encryptAmount, totals } from '@/lib/money';
 import { requireUserId } from '@/lib/auth';
 import { canWriteWallet } from '@/lib/auth/wallet-permissions';
 import { format, isToday, parseISO } from 'date-fns';
@@ -76,16 +78,7 @@ export async function POST(
         } else {
             // Recalculer le solde si non fourni (fallback)
             const walletResult = await client.query(
-                `SELECT 
-          w.initial_balance,
-          COALESCE(
-            (SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
-             FROM transactions t 
-             WHERE t.wallet_id = w.id),
-            0
-          ) as transactions_total
-         FROM wallets w
-         WHERE w.id = $1`,
+                'SELECT initial_balance FROM wallets WHERE id = $1',
                 [walletId]
             );
 
@@ -97,8 +90,8 @@ export async function POST(
                 );
             }
 
-            const { initial_balance, transactions_total } = walletResult.rows[0];
-            currentBalance = parseFloat(initial_balance) + parseFloat(transactions_total);
+            const movements = await client.query('SELECT type, amount FROM transactions WHERE wallet_id = $1', [walletId]);
+            currentBalance = addMoney(walletResult.rows[0].initial_balance, totals(movements.rows).net);
         }
 
         const difference = newBalance - currentBalance;
@@ -165,7 +158,7 @@ export async function POST(
       )
        VALUES ($1, $2, $3, $4, $5, $6, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING id, type, amount, description, category_id, date`,
-            [walletId, transactionType, transactionAmount, description, categoryId, formattedDate]
+            [walletId, transactionType, encryptAmount(transactionAmount), encrypt(description), categoryId, formattedDate]
         );
 
         await client.query('COMMIT');
@@ -235,16 +228,7 @@ export async function GET(
         }
 
         const result = await pool.query(
-            `SELECT 
-        w.initial_balance,
-        COALESCE(
-          (SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
-           FROM transactions t 
-           WHERE t.wallet_id = w.id),
-          0
-        ) as transactions_total
-       FROM wallets w
-       WHERE w.id = $1`,
+            'SELECT initial_balance FROM wallets WHERE id = $1',
             [walletId]
         );
 
@@ -255,14 +239,16 @@ export async function GET(
             );
         }
 
-        const { initial_balance, transactions_total } = result.rows[0];
-        const currentBalance = parseFloat(initial_balance) + parseFloat(transactions_total);
+        const { initial_balance } = result.rows[0];
+        const movements = await pool.query('SELECT type, amount FROM transactions WHERE wallet_id = $1', [walletId]);
+        const transactionsTotal = totals(movements.rows).net;
+        const currentBalance = addMoney(initial_balance, transactionsTotal);
 
         return NextResponse.json({
             walletId,
             currentBalance,
             initialBalance: parseFloat(initial_balance),
-            transactionsTotal: parseFloat(transactions_total),
+            transactionsTotal,
         });
 
     } catch (error) {
