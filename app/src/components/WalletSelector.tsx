@@ -82,14 +82,14 @@ export default function WalletSelector({
     };
 
     return (
-        <div className="flex items-center gap-1">
-            <div className="relative">
+        <div className="flex min-w-0 items-center gap-1">
+            <div className="relative min-w-0">
                 <WalletIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
                 <select
                     value={selectedWalletId || ''}
                     onChange={(e) => onWalletChange(parseInt(e.target.value))}
                     aria-label="Portefeuille"
-                    className="h-9 max-w-[10rem] cursor-pointer appearance-none truncate rounded-lg border border-line bg-surface pl-8 pr-8 text-sm font-medium text-fg transition-colors hover:border-line-strong focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 sm:max-w-[16rem]"
+                    className="h-9 w-full max-w-[10rem] cursor-pointer appearance-none truncate rounded-lg border border-line bg-surface pl-8 pr-8 text-sm font-medium text-fg transition-colors hover:border-line-strong focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 sm:max-w-[16rem]"
                 >
                     {ownedWallets.length > 0 && (
                         <optgroup label="Mes portefeuilles">
@@ -116,7 +116,7 @@ export default function WalletSelector({
             </div>
 
             {onManageWallets && (
-                <button onClick={onManageWallets} className="btn-icon h-9 w-9" title="Gérer les portefeuilles" aria-label="Gérer les portefeuilles">
+                <button onClick={onManageWallets} className="btn-icon h-9 w-9 shrink-0" title="Gérer les portefeuilles" aria-label="Gérer les portefeuilles">
                     <Settings2 className="h-4 w-4" />
                 </button>
             )}

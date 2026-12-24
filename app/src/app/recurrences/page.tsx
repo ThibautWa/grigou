@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, format, subDays } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { ChevronDown, CircleStop, Loader2, Pencil, Plus, Repeat, Trash2, TrendingUp, Wallet } from 'lucide-react';
@@ -237,18 +237,41 @@ function StopModal({ s, onClose, onDone }: { s: Series; onClose: () => void; onD
 // ------------------------------------------------------------------
 type Action = 'amount' | 'stop' | 'edit' | 'delete';
 
+function RowActions({ s, ended, onAction }: { s: Series; ended: boolean; onAction: (a: Action, s: Series) => void }) {
+  return (
+    <>
+      {!ended && (
+        <>
+          <button className="btn-icon h-10 w-10 sm:h-8 sm:w-8" title="Changer le montant" aria-label="Changer le montant" onClick={() => onAction('amount', s)}>
+            <TrendingUp className="h-4 w-4" />
+          </button>
+          <button className="btn-icon h-10 w-10 sm:h-8 sm:w-8" title="Arrêter" aria-label="Arrêter la récurrence" onClick={() => onAction('stop', s)}>
+            <CircleStop className="h-4 w-4" />
+          </button>
+        </>
+      )}
+      <button className="btn-icon h-10 w-10 sm:h-8 sm:w-8" title="Modifier" aria-label="Modifier" onClick={() => onAction('edit', s)}>
+        <Pencil className="h-4 w-4" />
+      </button>
+      <button className="btn-icon h-10 w-10 hover:!bg-negative/10 hover:!text-negative sm:h-8 sm:w-8" title="Supprimer" aria-label="Supprimer" onClick={() => onAction('delete', s)}>
+        <Trash2 className="h-4 w-4" />
+      </button>
+    </>
+  );
+}
+
 function RecurringTable({ items, onAction, ended = false }: { items: Series[]; onAction: (a: Action, s: Series) => void; ended?: boolean }) {
   const { months } = useMonthStart();
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-line text-left text-xs text-fg-subtle">
             <th scope="col" className="px-5 py-2.5 font-medium">Libellé</th>
             <th scope="col" className="hidden px-3 py-2.5 font-medium md:table-cell">Catégorie</th>
             <th scope="col" className="hidden px-3 py-2.5 font-medium sm:table-cell">{ended ? 'Terminée le' : 'Prochaine'}</th>
-            <th scope="col" className="px-3 py-2.5 text-right font-medium">Montant</th>
-            <th scope="col" className="w-28 px-3 py-2.5"><span className="sr-only">Actions</span></th>
+            <th scope="col" className="py-2.5 pl-3 pr-5 text-right font-medium sm:px-3">Montant</th>
+            <th scope="col" className="hidden w-28 px-3 py-2.5 sm:table-cell"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
@@ -258,54 +281,47 @@ function RecurringTable({ items, onAction, ended = false }: { items: Series[]; o
             const when = ended ? r.endDate : r.next;
             const change = s.upcoming[0];
             return (
-              <tr key={s.key} className="group transition-colors hover:bg-surface-2">
-                <td className="px-5 py-3">
-                  <span className={`block truncate font-medium ${ended ? 'text-fg-muted' : 'text-fg'}`}>
-                    {r.t.description || <span className="font-normal italic text-fg-subtle">Sans description</span>}
-                  </span>
-                  <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-fg-subtle">
-                    <span>{RECURRENCE_LABELS[r.type]}</span>
-                    {s.segments.some((x) => x.t.id === months?.recurring?.id) && <MonthBadge />}
-                    {!ended && !change && r.endDate && <span>· jusqu&apos;au {fmtDay(r.endDate)}</span>}
-                    {when && <span className="sm:hidden">· {fmtDay(when)}</span>}
-                  </span>
-                </td>
-                <td className="hidden px-3 py-3 md:table-cell"><CategoryLabel t={r.t} /></td>
-                <td className="hidden whitespace-nowrap px-3 py-3 text-fg-muted sm:table-cell">{when ? fmtDay(when) : '—'}</td>
-                <td className="whitespace-nowrap px-3 py-3 text-right">
-                  <span className={`amount ${ended ? 'text-fg-muted' : income ? 'text-positive' : 'text-fg'}`}>
-                    {income ? '+' : '−'}{formatEUR(r.amount)}
-                  </span>
-                  {r.type !== 'monthly' && (
-                    <span className="block text-xs text-fg-subtle">≈ {formatEUR(r.monthly)}/mois</span>
-                  )}
-                  {change && (
-                    <span className="block text-xs text-fg-subtle">
-                      puis {formatEUR(change.amount)} dès le {format(toDay(change.t.date), 'd MMM', { locale: fr })}
+              <Fragment key={s.key}>
+                <tr className="group transition-colors hover:bg-surface-2">
+                  <td className="px-5 pb-1 pt-3 sm:pb-3">
+                    <span className={`block font-medium [overflow-wrap:anywhere] ${ended ? 'text-fg-muted' : 'text-fg'}`}>
+                      {r.t.description || <span className="font-normal italic text-fg-subtle">Sans description</span>}
                     </span>
-                  )}
-                </td>
-                <td className="px-3 py-3">
-                  <div className="flex items-center justify-end gap-0.5 md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-                    {!ended && (
-                      <>
-                        <button className="btn-icon" title="Changer le montant" aria-label="Changer le montant" onClick={() => onAction('amount', s)}>
-                          <TrendingUp className="h-4 w-4" />
-                        </button>
-                        <button className="btn-icon" title="Arrêter" aria-label="Arrêter la récurrence" onClick={() => onAction('stop', s)}>
-                          <CircleStop className="h-4 w-4" />
-                        </button>
-                      </>
+                    <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-fg-subtle">
+                      <span>{RECURRENCE_LABELS[r.type]}</span>
+                      {s.segments.some((x) => x.t.id === months?.recurring?.id) && <MonthBadge />}
+                      {!ended && !change && r.endDate && <span>· jusqu&apos;au {fmtDay(r.endDate)}</span>}
+                      {when && <span className="sm:hidden">· {fmtDay(when)}</span>}
+                    </span>
+                  </td>
+                  <td className="hidden px-3 py-3 md:table-cell"><CategoryLabel t={r.t} /></td>
+                  <td className="hidden whitespace-nowrap px-3 py-3 text-fg-muted sm:table-cell">{when ? fmtDay(when) : '—'}</td>
+                  <td className="whitespace-nowrap pb-1 pl-3 pr-5 pt-3 text-right sm:px-3 sm:pb-3">
+                    <span className={`amount ${ended ? 'text-fg-muted' : income ? 'text-positive' : 'text-fg'}`}>
+                      {income ? '+' : '−'}{formatEUR(r.amount)}
+                    </span>
+                    {r.type !== 'monthly' && (
+                      <span className="block text-xs text-fg-subtle">≈ {formatEUR(r.monthly)}/mois</span>
                     )}
-                    <button className="btn-icon" title="Modifier" aria-label="Modifier" onClick={() => onAction('edit', s)}>
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button className="btn-icon hover:!bg-negative/10 hover:!text-negative" title="Supprimer" aria-label="Supprimer" onClick={() => onAction('delete', s)}>
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
+                    {change && (
+                      <span className="block text-xs text-fg-subtle">
+                        puis {formatEUR(change.amount)} dès le {format(toDay(change.t.date), 'd MMM', { locale: fr })}
+                      </span>
+                    )}
+                  </td>
+                  <td className="hidden px-3 py-3 sm:table-cell">
+                    <div className="flex items-center justify-end gap-0.5 md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                      <RowActions s={s} ended={ended} onAction={onAction} />
+                    </div>
+                  </td>
+                </tr>
+                {/* Phones: no room for the buttons next to the amount */}
+                <tr className="!border-t-0 sm:hidden">
+                  <td colSpan={2} className="px-3 pb-2">
+                    <div className="flex items-center justify-end gap-1"><RowActions s={s} ended={ended} onAction={onAction} /></div>
+                  </td>
+                </tr>
+              </Fragment>
             );
           })}
         </tbody>
@@ -458,7 +474,7 @@ export default function RecurrencesPage() {
                 <p className="mt-1 text-sm text-fg-muted">Ajoutez votre loyer, votre salaire ou vos abonnements pour les suivre ici.</p>
               </div>
             ) : (
-              <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                 <div className="min-w-0 space-y-6">
                   <Section title="Dépenses" items={outcome} total={outcomeTotal} onAction={onAction} />
                   <Section title="Revenus" items={income} total={incomeTotal} onAction={onAction} />
